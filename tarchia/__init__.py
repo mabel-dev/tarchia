@@ -1,39 +1,78 @@
-# isort: skip_file
-from tarchia.__version__ import __author__
-from tarchia.__version__ import __build__
-from tarchia.__version__ import __version__
+"""tarchia - agent memory held in Opteryx.
 
-__all__ = ("__author__", "__build__", "__version__")
+Datasets are `tarchia.<scope>.<table>` on opteryx.app, reached through the
+opteryx-sqlalchemy DBAPI (sibling checkout, OPTERYX_SQLALCHEMY). Credentials are
+`USER:<name>` and `TOKEN:<secret>` lines in ~/.tarchia/token.
+"""
 
-import datetime
 import os
+import sys
+from datetime import datetime, timezone
 
-from pathlib import Path
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OPTERYX_SQLALCHEMY = os.environ.get("OPTERYX_SQLALCHEMY", os.path.join(os.path.dirname(HERE), "opteryx-sqlalchemy"))
+TOKEN_FILE = os.path.expanduser("~/.tarchia/token")
 
-# python-dotenv allows us to create an environment file to store secrets. If
-# there is no .env it will fail gracefully.
-try:
-    import dotenv  # type:ignore
-except ImportError:  # pragma: no cover
-    dotenv = None  # type:ignore
+sys.path.insert(0, OPTERYX_SQLALCHEMY)
 
-_env_path = Path(".") / ".env"
+from sqlalchemy_dialect import dbapi  # noqa: E402
 
-# we do a separate check for debug mode here so we don't loaf the config
-# module just yet
-TARCHIA_DEBUG = os.environ.get("TARCHIA_DEBUG") is not None
 
-#  deepcode ignore PythonSameEvalBinaryExpressiontrue: false +ve, values can be different
-if _env_path.exists() and (dotenv is None):  # pragma: no cover
-    # using a logger here will tie us in knots
-    if TARCHIA_DEBUG:
-        print(
-            f"{datetime.datetime.now()} [LOADER] `.env` file exists but `python-dotenv` not installed."
-        )
-elif dotenv is not None:  # pragma: no cover variables from `.env`")
-    dotenv.load_dotenv(dotenv_path=_env_path)
-    if TARCHIA_DEBUG:
-        print(f"{datetime.datetime.now()} [LOADER] Loading `.env` file.")
+def credentials() -> tuple:
+    """(user, token) from the USER:/TOKEN: lines of TOKEN_FILE."""
+    with open(TOKEN_FILE, encoding="utf-8") as f:
+        creds = dict(line.strip().split(":", 1) for line in f if line.strip())
+    return creds["USER"], creds["TOKEN"]
 
-if TARCHIA_DEBUG:  # pragma: no cover
-    from tarchia.debugging import DebuggingImportFinder
+
+_user, _token = credentials()
+_connection = dbapi.connect(host="opteryx.app", port=443, ssl=True, username=_user, token=_token)
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def lit(value) -> str:
+    """A Python value as a SQL literal."""
+    if value is None:
+        return "NULL"
+    if value is True:
+        return "TRUE"
+    if value is False:
+        return "FALSE"
+    if type(value) is int:
+        return str(value)
+    if type(value) is datetime:
+        return f"CAST('{value.isoformat(sep=' ')}' AS TIMESTAMP)"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def run(sql: str) -> list:
+    """Execute one statement; rows come back as dicts."""
+    cursor = _connection.cursor()
+    cursor.execute(sql)
+    if cursor.description is None:
+        return []
+    names = [d[0] for d in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+# The jobs API refuses statements over 256,000 characters.
+MAX_SQL = 250_000
+
+
+def insert(table: str, columns: list, rows: list) -> None:
+    head = f"INSERT INTO {table} ({', '.join(columns)}) VALUES "
+    batch, size = [], len(head)
+    for row in rows:
+        values = "(" + ",".join(lit(v) for v in row) + ")"
+        if len(head) + len(values) > MAX_SQL:
+            raise ValueError(f"one {table} row is {len(values)} characters, over the {MAX_SQL} statement limit")
+        if size + len(values) + 1 > MAX_SQL:
+            run(head + ",".join(batch))
+            batch, size = [], len(head)
+        batch.append(values)
+        size += len(values) + 1
+    if batch:
+        run(head + ",".join(batch))
