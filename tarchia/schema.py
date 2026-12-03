@@ -28,11 +28,25 @@ def ensure(scope: str) -> None:
         run(f"CREATE TABLE IF NOT EXISTS tarchia.{scope}.{table} ({columns})")
 
 
-def current_facts(scope: str) -> str:
-    """The latest live version of every fact, as a subquery."""
-    return f"""(
+def _latest(scope: str) -> str:
+    return f"""
         SELECT cf_v.* FROM tarchia.{scope}.facts AS cf_v
         INNER JOIN (SELECT id AS lid, MAX(version_at) AS lv FROM tarchia.{scope}.facts GROUP BY id) AS cf_l
         ON cf_v.id = cf_l.lid AND cf_v.version_at = cf_l.lv
         WHERE cf_v.deleted IS FALSE
-    )"""
+    """
+
+
+def current_facts(scope: str) -> str:
+    """The latest live version of every fact, as a subquery - always fresh, for sync and search."""
+    return f"({_latest(scope)})"
+
+
+def searchable(scope: str) -> None:
+    """tarchia.<scope>.current_facts: the same rows as a materialized view, for OData `$search` over body.
+
+    Refreshed by the catalog after every write to facts, so it trails a sync by one refresh.
+    Run once per scope; re-running redefines the view.
+    """
+    run(f"CREATE OR REPLACE MATERIALIZED VIEW tarchia.{scope}.current_facts AS {_latest(scope)}")
+    run(f"ALTER TABLE tarchia.{scope}.current_facts SET TBLPROPERTIES ('search_column' = 'body')")

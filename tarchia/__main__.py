@@ -1,6 +1,7 @@
 """python -m tarchia populate <scope> <memory_dir> <tree>   (replace every table via upload)
 python -m tarchia sync  <scope> <memory_dir> <tree>
 python -m tarchia stale <scope>
+python -m tarchia searchable <scope>   (current_facts materialized view, OData $search over body)
 python -m tarchia search <scope> <query> [limit]"""
 
 import sys
@@ -29,6 +30,8 @@ elif command == "populate":
     ):
         upload.push(f"tarchia.{scope}.{table}", columns, rows)
         print(table, len(rows))
+elif command == "searchable":
+    schema.searchable(scope)
 elif command == "stale":
     for row in stale.report(scope):
         print(f"{row['verdict']}\t{row['fact_id']}\t{row['kind']}\t{row['value']}")
