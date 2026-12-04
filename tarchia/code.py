@@ -1,9 +1,13 @@
-"""Rebuild tarchia.<scope>.files/symbols from a working tree - uncommitted code included."""
+"""Rebuild tarchia.<scope>.files/symbols/tokens from a checkout of one commit, and record it in code_ref.
+
+Run by a GitHub Actions workflow in the indexed repository on every push to main, so the
+index is main as pushed: local and uncommitted code is not in it.
+"""
 
 import os
 import re
 
-from tarchia import upload
+from tarchia import now, upload
 
 SKIP_DIRS = {".git", "build", "dist", "__pycache__", "node_modules", ".venv", "venv", "target",
              ".pytest_cache", ".mypy_cache", ".ruff_cache", ".eggs"}
@@ -87,12 +91,20 @@ def build(root: str):
     return files, symbols, [(t,) for t in sorted(tokens)]
 
 
-def load(scope: str, root: str) -> dict:
+REF_COLUMNS = ["ref", "commit", "indexed_at"]
+
+
+def load(scope: str, root: str, ref: str, commit: str, oidc: bool) -> dict:
+    """Replace files/symbols/tokens with the tree at `root`, which is `commit` on `ref`.
+
+    code_ref is written last: it names a commit only once all three tables hold it.
+    """
     files, symbols, tokens = build(root)
     for table, columns, rows in (
         ("files", FILE_COLUMNS, files),
         ("symbols", SYMBOL_COLUMNS, symbols),
         ("tokens", ["name"], tokens),
+        ("code_ref", REF_COLUMNS, [(ref, commit, now())]),
     ):
-        upload.push(f"tarchia.{scope}.{table}", columns, rows)
-    return {"files": len(files), "symbols": len(symbols), "tokens": len(tokens)}
+        upload.push(f"tarchia.{scope}.{table}", columns, rows, oidc=oidc)
+    return {"ref": ref, "commit": commit, "files": len(files), "symbols": len(symbols), "tokens": len(tokens)}

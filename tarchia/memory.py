@@ -1,4 +1,9 @@
-"""Import a Claude Code memory directory into tarchia.<scope>.facts/anchors/links."""
+"""tarchia.<scope>.facts/anchors/links: memories written one at a time (`remember`, `forget`), or a
+Claude Code memory directory imported whole (`import`).
+
+Every write rebuilds from the full set of live facts, so the index markers (trap, important...)
+and the derived anchors and links always follow the `MEMORY` and `index_*` facts that carry them.
+"""
 
 import hashlib
 import json
@@ -25,10 +30,8 @@ PATH_SUFFIXES = (
 )
 
 
-def parse(path: str):
-    """(frontmatter dict, body) of one memory file."""
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
+def parse(text: str):
+    """(frontmatter dict, body) of one memory's text."""
     if not text.startswith("---\n"):
         return {}, text
     head, _, body = text[4:].partition("\n---\n")
@@ -46,15 +49,14 @@ def parse(path: str):
     return meta, body.lstrip("\n")
 
 
-def markers(memory_dir: str) -> dict:
-    """{file id: set of marker names} from the index lines that link to it."""
+def markers(sources: dict) -> dict:
+    """{fact id: set of marker names} from the index lines (`MEMORY`, `index_*`) that link to it."""
     found = {}
-    for entry in os.listdir(memory_dir):
-        if entry == "MEMORY.md" or (entry.startswith("index_") and entry.endswith(".md")):
-            with open(os.path.join(memory_dir, entry), encoding="utf-8") as f:
-                for before, target, after in INDEX_LINK.findall(f.read()):
-                    flags = {MARKERS[c] for c in before + after}
-                    found.setdefault(target[:-3], set()).update(flags)
+    for fid, (_, body, _) in sources.items():
+        if fid == "MEMORY" or fid.startswith("index_"):
+            for before, target, after in INDEX_LINK.findall(body):
+                flags = {MARKERS[c] for c in before + after}
+                found.setdefault(target[:-3], set()).update(flags)
     return found
 
 
@@ -84,21 +86,36 @@ def anchor(raw: str):
     return None
 
 
-def build(memory_dir: str, current: dict):
-    """(facts, anchors, links, stats): fact rows are only the versions that differ from `current` {id: hash}."""
-    flags = markers(memory_dir)
-    sources = [(os.path.join(memory_dir, e), False) for e in os.listdir(memory_dir) if e.endswith(".md")]
-    archive = os.path.join(memory_dir, "_archive")
-    if os.path.isdir(archive):
-        sources += [(os.path.join(archive, e), True) for e in os.listdir(archive) if e.endswith(".md")]
+def from_dir(memory_dir: str) -> dict:
+    """{id: (frontmatter, body, archived)} for a Claude Code memory directory, MEMORY.md included."""
+    sources = {}
+    for folder, archived in ((memory_dir, False), (os.path.join(memory_dir, "_archive"), True)):
+        if archived and not os.path.isdir(folder):
+            continue
+        for entry in os.listdir(folder):
+            if entry.endswith(".md"):
+                with open(os.path.join(folder, entry), encoding="utf-8") as f:
+                    sources[entry[:-3]] = (*parse(f.read()), archived)
+    return sources
 
+
+def from_tarchia(scope: str):
+    """({id: (frontmatter, body, archived)}, {id: content_hash}) for the live facts - fresh, not the view."""
+    rows = run(f"SELECT id, content_hash, name, description, kind, body, archived, source_modified FROM {current_facts(scope)} AS f")
+    sources = {
+        r["id"]: ({"name": r["name"], "description": r["description"], "type": r["kind"], "modified": r["source_modified"]},
+                  r["body"], r["archived"])
+        for r in rows
+    }
+    return sources, {r["id"]: r["content_hash"] for r in rows}
+
+
+def build(sources: dict, current: dict):
+    """(facts, anchors, links, stats): fact rows are only the versions that differ from `current` {id: hash}."""
+    flags = markers(sources)
     stamp = now()
     facts, anchors, bodies, names = [], [], {}, {}
-    for path, archived in sorted(sources):
-        fid = os.path.basename(path)[:-3]
-        if fid == "MEMORY":
-            continue
-        meta, body = parse(path)
+    for fid, (meta, body, archived) in sorted(sources.items()):
         mine = flags.get(fid, set())
         row = {
             "name": meta.get("name", fid),
@@ -145,10 +162,35 @@ ANCHOR_COLUMNS = ["fact_id", "kind", "value", "raw", "basename", "root"]
 LINK_COLUMNS = ["src_id", "dst_id", "raw"]
 
 
-def load(scope: str, memory_dir: str) -> dict:
-    current = {r["id"]: r["content_hash"] for r in run(f"SELECT id, content_hash FROM {current_facts(scope)}")}
-    facts, anchors, links, stats = build(memory_dir, current)
+def write(scope: str, sources: dict, current: dict) -> dict:
+    """Make `sources` the live facts: new versions for what changed, tombstones for what is gone.
+
+    shortcut: anchors and links are replaced whole, so two writers at once can drop each other's
+    until the next write; give them per-fact versions if concurrent sessions make that visible.
+    """
+    facts, anchors, links, stats = build(sources, current)
     insert(f"tarchia.{scope}.facts", FACT_COLUMNS, facts)
     upload.push(f"tarchia.{scope}.anchors", ANCHOR_COLUMNS, anchors)
     upload.push(f"tarchia.{scope}.links", LINK_COLUMNS, links)
     return stats
+
+
+def import_dir(scope: str, memory_dir: str) -> dict:
+    """Make a memory directory the whole of the live facts (facts not in it are tombstoned)."""
+    return write(scope, from_dir(memory_dir), from_tarchia(scope)[1])
+
+
+def remember(scope: str, fid: str, text: str, archived: bool = False) -> dict:
+    """Add or replace one fact; `text` is a memory file's text (frontmatter + body)."""
+    sources, current = from_tarchia(scope)
+    sources[fid] = (*parse(text), archived)
+    return write(scope, sources, current)
+
+
+def forget(scope: str, fid: str) -> dict:
+    """Tombstone one live fact; an id that is not live is an error."""
+    sources, current = from_tarchia(scope)
+    if fid not in sources:
+        raise SystemExit(f"tarchia: no live fact {fid!r} in {scope}")
+    del sources[fid]
+    return write(scope, sources, current)

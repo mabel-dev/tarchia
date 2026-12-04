@@ -20,6 +20,8 @@ TABLES = {
     "files": "path VARCHAR, basename VARCHAR, is_dir BOOLEAN",
     "symbols": "name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER",
     "tokens": "name VARCHAR",
+    # The commit files/symbols/tokens were built from: one row, replaced by each sync.
+    "code_ref": "ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP",
 }
 
 

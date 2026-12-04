@@ -10,6 +10,11 @@ from tarchia import run
 from tarchia.schema import current_facts
 
 
+def indexed(scope: str) -> list:
+    """The code_ref row: which commit files/symbols/tokens were built from."""
+    return run(f"SELECT ref, commit, indexed_at FROM tarchia.{scope}.code_ref")
+
+
 def report(scope: str) -> list:
     t = f"tarchia.{scope}"
     live = f"(SELECT id FROM {current_facts(scope)} WHERE archived IS FALSE)"

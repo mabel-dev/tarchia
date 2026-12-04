@@ -8,15 +8,11 @@ opteryx-sqlalchemy DBAPI (sibling checkout, OPTERYX_SQLALCHEMY). Credentials are
 import os
 import sys
 from datetime import datetime, timezone
+from functools import cache
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPTERYX_SQLALCHEMY = os.environ.get("OPTERYX_SQLALCHEMY", os.path.join(os.path.dirname(HERE), "opteryx-sqlalchemy"))
 TOKEN_FILE = os.path.expanduser("~/.tarchia/token")
-
-sys.path.insert(0, OPTERYX_SQLALCHEMY)
-
-from sqlalchemy_dialect import dbapi  # noqa: E402
-
 
 def credentials() -> tuple:
     """(user, token) from the USER:/TOKEN: lines of TOKEN_FILE."""
@@ -25,8 +21,14 @@ def credentials() -> tuple:
     return creds["USER"], creds["TOKEN"]
 
 
-_user, _token = credentials()
-_connection = dbapi.connect(host="opteryx.app", port=443, ssl=True, username=_user, token=_token)
+@cache
+def _connection():
+    """The DBAPI connection, opened on first use so OData-only callers (recall) never open it."""
+    sys.path.insert(0, OPTERYX_SQLALCHEMY)
+    from sqlalchemy_dialect import dbapi
+
+    user, token = credentials()
+    return dbapi.connect(host="opteryx.app", port=443, ssl=True, username=user, token=token)
 
 
 def now() -> datetime:
@@ -50,7 +52,7 @@ def lit(value) -> str:
 
 def run(sql: str) -> list:
     """Execute one statement; rows come back as dicts."""
-    cursor = _connection.cursor()
+    cursor = _connection().cursor()
     cursor.execute(sql)
     if cursor.description is None:
         return []
