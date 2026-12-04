@@ -6,7 +6,7 @@ python -m tarchia recall <scope>   (UserPromptSubmit hook: hook JSON on stdin)
 python -m tarchia start <scope>    (SessionStart hook: the MEMORY index)
 python -m tarchia sync <scope> <tree> <ref> <commit> [--oidc]   (rebuild files/symbols/tokens from a checkout of <commit>; CI)
 python -m tarchia import <scope> <memory_dir>   (a memory directory becomes the whole of the live facts)
-python -m tarchia populate <scope> <memory_dir> <tree>   (replace every table via upload)
+python -m tarchia populate <scope> <memory_dir>   (replace facts/anchors/links via upload; the code tables are CI's)
 python -m tarchia stale <scope>
 python -m tarchia searchable <scope>   (current_facts materialized view, OData $search over body)"""
 
@@ -39,17 +39,14 @@ elif command == "import":
     schema.ensure(scope)
     print(memory.import_dir(scope, memory_dir))
 elif command == "populate":
-    memory_dir, tree = rest
+    # files/symbols/tokens/code_ref are written only by `sync` (CI, from main as pushed).
+    (memory_dir,) = rest
     schema.ensure(scope)
     facts, anchors, links, stats = memory.build(memory.from_dir(memory_dir), {})
-    files, symbols, tokens = code.build(tree)
     for table, columns, rows in (
         ("facts", memory.FACT_COLUMNS, facts),
         ("anchors", memory.ANCHOR_COLUMNS, anchors),
         ("links", memory.LINK_COLUMNS, links),
-        ("files", code.FILE_COLUMNS, files),
-        ("symbols", code.SYMBOL_COLUMNS, symbols),
-        ("tokens", ["name"], tokens),
     ):
         upload.push(f"tarchia.{scope}.{table}", columns, rows)
         print(table, len(rows))

@@ -21,6 +21,15 @@ def facts(scope: str, **params) -> list:
         return json.load(response)["value"]
 
 
+def stores() -> list:
+    """Every store this identity can read: the X of each tarchia.X.current_facts in the service document."""
+    auth = base64.b64encode(":".join(credentials()).encode()).decode()
+    request = urllib.request.Request(f"{ODATA}/", headers={"Authorization": f"Basic {auth}"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        names = [entry["name"].split(".") for entry in json.load(response)["value"]]
+    return sorted(parts[1] for parts in names if len(parts) == 3 and parts[0] == "tarchia" and parts[2] == "current_facts")
+
+
 def fact(scope: str, fid: str) -> dict:
     """One live fact by id; a missing id is an error, not an empty answer."""
     rows = facts(scope, filter=f"id eq '{fid.replace(chr(39), chr(39) * 2)}'", select="id,description,kind,body,archived")

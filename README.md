@@ -14,7 +14,7 @@ Agent memory held in Opteryx. Datasets are `tarchia.<scope>.<table>` on opteryx.
 | `links` | fact → fact references (derived) |
 | `files`, `symbols`, `tokens` | the indexed repository's `main` as pushed, rebuilt in CI (derived) |
 | `code_ref` | one row: the ref and commit `files`/`symbols`/`tokens` were built from, and when |
-| `current_facts` | materialized view: the latest live version of each fact, `search_column` = `body`, for OData `$search` (`searchable`; refreshes after each write to `facts`) |
+| `current_facts` | materialized view: the latest live version of each fact, `search_column` = `body`, for OData `$search` (`searchable`; a refresh is queued after each write to `facts`, so it is eventually consistent: `show`/`recall` can return the previous version for a while, `from_tarchia` reads fresh) |
 
 ```bash
 python -m tarchia remember opteryx_core <id> [--archived] < memory.md   # add or replace one fact (frontmatter + body)
@@ -25,7 +25,7 @@ python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild f
 python -m tarchia stale opteryx_core
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column
 python -m tarchia import opteryx_core <memory_dir>   # a Claude Code memory directory becomes the whole of the live facts
-python -m tarchia populate opteryx_core <memory_dir> ../opteryx-core   # replace every table from files - wipes facts written with remember
+python -m tarchia populate opteryx_core <memory_dir>   # replace facts/anchors/links from files - wipes facts written with remember; code tables untouched
 ```
 
 Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions only where a fact changed, markers re-derived from the index facts, anchors and links replaced.
@@ -34,7 +34,7 @@ Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions onl
 
 tarchia holds memory about the architecture and the system. Memory specific to one machine (its perf traps, local env, LAN boxes) stays in that machine's memory folder, indexed by its local `MEMORY.md`, which Claude Code loads itself. Hooks in the project's `.claude/settings.local.json`:
 
-- `SessionStart` runs `python -m tarchia start <scope>`: the `MEMORY` fact comes back as context (~0.4 s).
+- `SessionStart` runs `python -m tarchia start <scope>`: the `MEMORY` fact comes back as context, with the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them (~0.9 s). Each repo has its own store; recall reads only its own, other repos' memory is read on demand.
 - `UserPromptSubmit` runs `python -m tarchia recall <scope>`: each prompt of 25+ characters goes to OData `$search` over `current_facts` (`match_threshold=0.2`) and the five most similar facts come back with their text, each cut at 1,400 characters (Claude Code keeps ~10 KB of hook context) (~1.2 s).
 
 A hook failure is reported, not hidden: without tarchia there is no memory.

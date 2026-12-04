@@ -52,8 +52,13 @@ def prompt(scope: str) -> None:
 
 def start(scope: str) -> None:
     index = odata.fact(scope, "MEMORY")["body"]
+    others = ", ".join(f"`{s}`" for s in odata.stores() if s != scope)
     _answer("SessionStart", (
         f"tarchia memory ({scope}) - memory lives in tarchia, not in local files. The standing index follows; "
         f"each `[x](<id>.md)` link names a fact: read it with `python -m tarchia show {scope} <id>` "
-        f"(run from /Users/justin/Nextcloud/tarchia).\n\n{index}"
+        f"(run from /Users/justin/Nextcloud/tarchia).\n\n"
+        f"Other repos keep their own stores: {others}. Each prompt recalls only from `{scope}`; when work touches "
+        f"another repo, read its memory yourself: `python -m tarchia search <store> \"<topic>\"` finds facts, "
+        f"`python -m tarchia show <store> MEMORY` gives its standing index, `python -m tarchia show <store> <id>` one fact."
+        f"\n\n{index}"
     ))
