@@ -45,12 +45,12 @@ A hook failure is reported, not hidden: without tarchia there is no memory.
 
 Local and uncommitted code is not indexed. A fact naming a file or symbol that is not yet on `main` reads stale until it is pushed; one naming code deleted locally reads fresh until the deletion reaches `main`; gitignored trees (`scratch/`, `build/`, `target/`) are never indexed.
 
-`sync` does not create tables (CI holds only an upload identity): `import`/`populate` run `schema.ensure` for a new scope. The workflow's identity is a federated credential on an opteryx.app client, pinned to the workflow file on `main`:
+`sync` does not create tables (CI holds only an upload identity): `import`/`populate` run `schema.ensure` for a new scope. The workflow's identity is a federated credential on an opteryx.app client, pinned to the workflow file on `main` (run from authenticate.opteryx):
 
 ```bash
 python scripts/register_federated_credential.py <client_id> \
   --repository mabel-dev/opteryx-core \
-  --job-workflow-ref 'mabel-dev/opteryx-core/.github/workflows/tarchia_index.yaml@refs/heads/main' \
-  --permission 'tarchia.opteryx_core.*:writer'
+  --job-workflow-ref 'mabel-dev/opteryx-core/.github/workflows/tarchia_index.yaml@refs/heads/main'
 ```
-(run from authenticate.opteryx)
+
+The token the workflow gets carries that client's own policies, the same as a PAT for it would: the client must hold `writer` on `tarchia.opteryx_core.*` in the policy store. A `--permission` on the federated credential is stored but not applied to the token.
