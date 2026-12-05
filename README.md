@@ -34,8 +34,24 @@ Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions onl
 
 tarchia holds memory about the architecture and the system. Memory specific to one machine (its perf traps, local env, LAN boxes) stays in that machine's memory folder, indexed by its local `MEMORY.md`, which Claude Code loads itself. Hooks in the project's `.claude/settings.local.json`:
 
-- `SessionStart` runs `python -m tarchia start <scope>`: the `MEMORY` fact comes back as context, with the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them (~0.9 s). Each repo has its own store; recall reads only its own, other repos' memory is read on demand.
-- `UserPromptSubmit` runs `python -m tarchia recall <scope>`: each prompt of 25+ characters goes to OData `$search` over `current_facts` (`match_threshold=0.2`) and the five most similar facts come back with their text, each cut at 1,400 characters (Claude Code keeps ~10 KB of hook context) (~1.2 s).
+The model gets memory in two layers:
+
+| Hook | Command | What the model gets | Cost |
+| --- | --- | --- | --- |
+| `SessionStart` | `python -m tarchia start <scope>` | The **whole** `MEMORY` index, every entry (one link + one-line summary per fact, no fact bodies), plus the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them | once per session, ~0.9 s |
+| `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts most similar to the prompt (OData `$search` over `current_facts`), bodies inline, each cut at 1,400 characters with a `show` command for the rest | every prompt, ~1.2 s |
+
+The index is a table of contents that is always there, so the standing rules and traps are seen even when no prompt matches them; recall brings in the detail that bears on the prompt. Anything else is the model's to fetch: `search <scope> "<topic>"` finds facts, `show <scope> <id>` reads one. Each repo has its own store and recall reads only its own; other repos' memory is read on demand.
+
+Recall says nothing when:
+
+- the prompt is under 25 characters (`MIN_PROMPT`): "yes", "go on", "did you use tarchia?" are replies, not topics;
+- the prompt has no text, e.g. a screenshot alone;
+- no fact scores 0.2 or more (`THRESHOLD`; the embedder scores related text ~0.2–0.45).
+
+Only the first 4,000 characters of a prompt are matched (`MAX_PROMPT`).
+
+**Keep the index under ~10 KB.** Claude Code keeps a hook's context only up to ~10 KB; past it the model gets a 2 KB preview and the rest goes to a file it never reads, silently losing most of the index. `start` sends the whole index, so its size is the sum of its lines: keep each summary to a short hook (~70 characters) and leave dates, paths and numbers in the fact, where `show` has them. 64 entries at that length come to ~8.7 KB of hook output. Check with `echo '{}' | python -m tarchia start <scope> | wc -c`.
 
 A hook failure is reported, not hidden: without tarchia there is no memory.
 
