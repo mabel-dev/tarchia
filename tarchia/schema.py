@@ -52,3 +52,5 @@ def searchable(scope: str) -> None:
     """
     run(f"CREATE OR REPLACE MATERIALIZED VIEW tarchia.{scope}.current_facts AS {_latest(scope)}")
     run(f"ALTER TABLE tarchia.{scope}.current_facts SET TBLPROPERTIES ('search_column' = 'body')")
+    # The next refresh embeds every body (MiniLM, on the worker); later refreshes carry vectors forward.
+    run(f"CREATE EMBEDDING INDEX body_embedding ON tarchia.{scope}.current_facts (body)")
