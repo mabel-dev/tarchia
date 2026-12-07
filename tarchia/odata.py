@@ -45,7 +45,8 @@ def stores() -> list:
 
 def fact(scope: str, fid: str) -> dict:
     """One live fact by id, or by a link's spelling of it: its name, or the id with `-` for `_`
-    (`[[group-limit-key-rule]]` finds `group_limit_key_rule`). A miss is an error, not an empty answer."""
+    (`[[group-limit-key-rule]]` and `x.md` find `group_limit_key_rule`, `x`). A miss is an error, not an empty answer."""
+    fid = fid.removesuffix(".md")
     tries = list(dict.fromkeys([fid, fid.replace("-", "_")]))
     quote = lambda v: "'" + v.replace("'", "''") + "'"
     where = " or ".join([*(f"id eq {quote(t)}" for t in tries), f"name eq {quote(fid)}"])

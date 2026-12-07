@@ -8,6 +8,7 @@ non-zero and Claude Code reports it, rather than the model silently working with
 """
 
 import json
+import re
 import sys
 import urllib.error
 
@@ -118,17 +119,19 @@ def prompt(scope: str) -> None:
         _answer("UserPromptSubmit", text)
 
 
+# `[x](id.md)` in the index prints as `[x](id)`: the `.md` says nothing and costs ~300 bytes of START_LIMIT.
+INDEX_LINK_MD = re.compile(r"\]\(([^)\s]+)\.md\)")
+
+
 def start_text(scope: str, index: str, others: list) -> str:
     """The SessionStart context: how to use tarchia, then the `MEMORY` index whole."""
+    tarchia = "cd /Users/justin/Nextcloud/tarchia && python -m tarchia"
     return (
-        f"tarchia memory ({scope}) - memory lives in tarchia, not in local files. The standing index follows; "
-        f"each `[x](<id>.md)` or `[[x]]` link names a fact: read it with `python -m tarchia show {scope} <id>` "
-        f"(run from /Users/justin/Nextcloud/tarchia).\n\n"
-        f"Other repos keep their own stores: {', '.join(f'`{s}`' for s in others)}. Each prompt recalls only from "
-        f"`{scope}`; when work touches another repo, read its memory yourself: `python -m tarchia search <store> "
-        f"\"<topic>\"` finds facts, `python -m tarchia show <store> MEMORY` gives its standing index, "
-        f"`python -m tarchia show <store> <id>` one fact."
-        f"\n\n{index}"
+        f"tarchia memory ({scope}): memory lives in tarchia, not local files. Each `[x](<id>)` or `[[x]]` link "
+        f"below is a fact: `{tarchia} show {scope} <id>`.\n\n"
+        f"Prompts recall only from `{scope}`. Other repos' stores ({', '.join(f'`{s}`' for s in others)}): "
+        f"`search <store> \"<topic>\"`, `show <store> MEMORY|<id>` (MEMORY is the index)."
+        f"\n\n{INDEX_LINK_MD.sub(r'](\1)', index)}"
     )
 
 
