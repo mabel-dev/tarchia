@@ -55,7 +55,7 @@ Recall says nothing when:
 
 Only the first 4,000 characters of a prompt are sent (`MAX_PROMPT`), and MiniLM reads only the first ~256 tokens (~1k characters of prose) of that.
 
-**Keep the index under ~10 KB.** Claude Code keeps a hook's context only up to ~10 KB; past it the model gets a 2 KB preview and the rest goes to a file it never reads, silently losing most of the index. `start` sends the whole index, so its size is the sum of its lines: keep each summary to a short hook (~70 characters) and leave dates, paths and numbers in the fact, where `show` has them. 64 entries at that length come to ~8.7 KB of hook output. Check with `echo '{}' | python -m tarchia start <scope> | wc -c`.
+**Keep the index under ~10 KB.** Claude Code keeps a hook's context only up to ~10 KB; past it the model gets a 2 KB preview and the rest goes to a file it never reads, silently losing most of the index. `start` sends the whole index, so its size is the sum of its lines: keep each summary to a short hook (~70 characters) and leave dates, paths and numbers in the fact, where `show` has them. 64 entries at that length come to ~8.7 KB of hook output. Check with `echo '{}' | python -m tarchia start <scope> | wc -c`. `remember` and `import` refuse a `MEMORY` that takes `start` past 9,500 bytes, unless the write shrinks it (so a trim always lands); `populate` only warns.
 
 A hook failure is reported, not hidden: without tarchia there is no memory.
 

@@ -22,7 +22,8 @@ def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> l
     q = lit(query)
     return run(f"""
         SET match_threshold = {float(threshold)};
-        SELECT f.id AS id, f.description AS description, COSINE_SIMILARITY(f.body, {q}) AS score
+        SELECT f.id AS id, f.description AS description, COSINE_SIMILARITY(f.body, {q}) AS score,
+               {", ".join(f"f.{c} AS {c}" for c in STATUS_COLUMNS.split(","))}
         FROM tarchia.{scope}.current_facts AS f
         WHERE f.archived IS FALSE AND MATCH (body) AGAINST ({q})
         ORDER BY score DESC
@@ -53,3 +54,13 @@ def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.
     described = {r["id"]: r for r in run(
         f"SELECT f.id AS id, {columns} FROM tarchia.{scope}.current_facts AS f WHERE f.id IN ({ids})")}
     return [{**described.get(h["id"], {"description": None}), **h} for h in top]
+
+
+def search_any(scope: str, query: str, limit: int = 10) -> list:
+    """`search_chunks`, or `search` (one vector per fact, 0.3 as recall uses) for a store with no chunk index yet."""
+    try:
+        return search_chunks(scope, query, limit)
+    except Exception as e:  # the DBAPI raises its own ProgrammingError; only a missing chunk view falls back
+        if "current_chunks" not in str(e):
+            raise
+        return search(scope, query, limit, threshold=0.3)

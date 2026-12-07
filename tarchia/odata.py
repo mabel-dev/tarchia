@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import urllib.parse
 import urllib.request
 
@@ -10,8 +11,20 @@ from tarchia import STATUS_COLUMNS, credentials
 ODATA = "https://odata.opteryx.app/api/v4"
 
 
+# $search matches by similarity but refuses query syntax: brackets, a double quote, and AND/OR/NOT in
+# capitals each fail the whole request (400). MiniLM is uncased, so lowercasing changes no score.
+UNSEARCHABLE = re.compile(r'[()"]')
+
+
+def search_text(text: str) -> str:
+    """`text` as $search accepts it: no brackets or double quotes, lowercased (so no AND/OR/NOT operators)."""
+    return " ".join(UNSEARCHABLE.sub(" ", text).lower().split())
+
+
 def facts(scope: str, view: str = "current_facts", **params) -> list:
     """Rows of tarchia.<scope>.<view> (current_facts, current_chunks) for these OData query options (keys without the `$`)."""
+    if "search" in params:
+        params["search"] = search_text(params["search"])
     query = urllib.parse.urlencode({(k if k == "match_threshold" else "$" + k): v for k, v in params.items()})
     auth = base64.b64encode(":".join(credentials()).encode()).decode()
     request = urllib.request.Request(

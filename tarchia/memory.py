@@ -194,16 +194,38 @@ def write(scope: str, sources: dict, current: dict) -> dict:
     return stats
 
 
+def index_size(scope: str, new: dict, old: dict) -> int | None:
+    """Bytes `start` would print with `new`'s `MEMORY`; a write that takes it past START_LIMIT is refused,
+    unless it shrinks it (a trim must land even while the index is still too big). None: no MEMORY change."""
+    from tarchia import recall
+    body = new.get("MEMORY", (None, None, None))[1]
+    before = old.get("MEMORY", (None, None, None))[1]
+    if body is None or body == before:
+        return None
+    size = recall.start_size(scope, body)
+    if size > recall.START_LIMIT and (before is None or size > recall.start_size(scope, before)):
+        raise SystemExit(
+            f"tarchia: refused - with this MEMORY the SessionStart hook prints {size} bytes, over {recall.START_LIMIT} "
+            f"(Claude Code shows only a 2 KB preview past ~{recall.HOOK_LIMIT}). Shorten index lines first; "
+            f"details belong in the facts.")
+    return size
+
+
 def import_dir(scope: str, memory_dir: str) -> dict:
     """Make a memory directory the whole of the live facts (facts not in it are tombstoned)."""
-    return write(scope, from_dir(memory_dir), from_tarchia(scope)[1])
+    sources = from_dir(memory_dir)
+    old, current = from_tarchia(scope)
+    size = index_size(scope, sources, old)
+    return {**write(scope, sources, current), **({"index_bytes": size} if size else {})}
 
 
 def remember(scope: str, fid: str, text: str, archived: bool = False) -> dict:
     """Add or replace one fact; `text` is a memory file's text (frontmatter + body)."""
     sources, current = from_tarchia(scope)
+    old = dict(sources)
     sources[fid] = (*parse(text), archived)
-    return write(scope, sources, current)
+    size = index_size(scope, sources, old)
+    return {**write(scope, sources, current), **({"index_bytes": size} if size else {})}
 
 
 def forget(scope: str, fid: str) -> dict:

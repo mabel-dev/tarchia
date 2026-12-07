@@ -45,6 +45,10 @@ elif command == "populate":
     (memory_dir,) = rest
     schema.ensure(scope)
     facts, anchors, links, stats = memory.build(memory.from_dir(memory_dir), {})
+    try:  # a rebuild is not refused, but a too-big index is said
+        memory.index_size(scope, memory.from_dir(memory_dir), {})
+    except SystemExit as e:
+        print(str(e).replace("refused - ", "warning - "), file=sys.stderr)
     for table, columns, rows in (
         ("facts", memory.FACT_COLUMNS, facts),
         ("anchors", memory.ANCHOR_COLUMNS, anchors),
@@ -73,12 +77,14 @@ elif command == "stale":
         print(f"{row['verdict']}\t{row['fact_id']}\t{row['kind']}\t{row['value']}")
 elif command == "search":
     # Each fact once, at its best-matching chunk; the line under it is where in the fact the match is.
-    from tarchia.search import search_chunks
+    from tarchia.search import search_any
     query, *limit = rest
-    for row in search_chunks(scope, query, *(int(n) for n in limit)):
-        snippet = " ".join(row["chunk"].split("\n", 1)[-1].split())
+    for row in search_any(scope, query, *(int(n) for n in limit)):
+        snippet = " ".join((row.get("chunk") or "").split("\n", 1)[-1].split())
         flags = f"\t[{status(row)}]" if status(row) else ""
-        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}{flags}\n\t\tchunk {row['chunk_no']}: {snippet[:200]}")
+        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}{flags}")
+        if row.get("chunk"):
+            print(f"\t\tchunk {row['chunk_no']}: {snippet[:200]}")
 elif command == "eval":
     from tarchia import evaluate
     path, *index = rest
