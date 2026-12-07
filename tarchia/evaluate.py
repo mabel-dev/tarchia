@@ -23,11 +23,16 @@ def rank_by_search(scope: str, query: str, depth: int = DEPTH) -> list:
 
 
 def rank_by_chunks(scope: str, query: str, depth: int = DEPTH) -> list:
-    """[(id, score)] best first, from `current_chunks`: each fact at its best chunk."""
+    """[(id, score)] best first, from `current_chunks`: each fact at its best chunk, similarity only."""
+    return [(r["id"], r["score"]) for r in search_module.search_chunks(scope, query, limit=depth, threshold=0.0, named=False)]
+
+
+def rank_by_named(scope: str, query: str, depth: int = DEPTH) -> list:
+    """[(id, score)] as `rank_by_chunks`, reordered by the query's rare code names (what recall does)."""
     return [(r["id"], r["score"]) for r in search_module.search_chunks(scope, query, limit=depth, threshold=0.0)]
 
 
-RANKERS = {"facts": rank_by_search, "chunks": rank_by_chunks}
+RANKERS = {"facts": rank_by_search, "chunks": rank_by_chunks, "named": rank_by_named}
 
 
 def load(path: str) -> list:

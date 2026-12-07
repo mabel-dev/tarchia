@@ -11,8 +11,9 @@ import json
 import re
 import sys
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
-from tarchia import odata
+from tarchia import names, odata
 
 # shortcut: prompts this short ("yes", "go on") are replies, not topics; raise if real questions get skipped.
 MIN_PROMPT = 25
@@ -28,7 +29,9 @@ FACTS_THRESHOLD = 0.3
 # facts get ~1.4 KB each (7k of text): a fact's best-matching chunks (~560 chars each) up to that.
 MAX_BODY = 1400
 # Chunks fetched per fact wanted, so `limit` distinct facts survive grouping by fact.
-FANOUT = 8
+# 16: enough that a fact reordered up by its code names (tarchia/names.py) is among the hits - on the
+# named eval cases 80 chunks held 38/40 expected facts, 40 chunks 36/40.
+FANOUT = 16
 
 
 # Claude Code keeps a hook's output only up to ~10 KB; past it the model gets a 2 KB preview and the rest
@@ -68,22 +71,26 @@ def prompt_context(scope: str, prompt: str, limit: int = 5) -> str:
     prompt = prompt.strip()
     if len(prompt) < MIN_PROMPT:
         return ""
+    with ThreadPoolExecutor(2) as pool:
+        named = pool.submit(_named, scope, prompt)
+        similar = pool.submit(odata.facts, scope, view="current_chunks", search=prompt[:MAX_PROMPT],
+                              match_threshold=THRESHOLD, select="fact_id,chunk_no,chunk", top=limit * FANOUT)
     try:
-        hits = odata.facts(scope, view="current_chunks", search=prompt[:MAX_PROMPT], match_threshold=THRESHOLD,
-                           select="fact_id,chunk_no,chunk", top=limit * FANOUT)
+        hits = similar.result()
     except urllib.error.HTTPError as e:
         # 404: no chunk view; 400 naming the embedding index: a view without one. Not `chunked` yet.
         if e.code == 404 or (e.code == 400 and "embedding index" in e.read().decode(errors="replace")):
             return _facts_context(scope, prompt, limit)
         raise
-    matched = {}  # fact id -> its chunks, best first; facts in order of their best chunk
+    grouped = {}  # fact id -> its chunks, best first; facts in order of their best chunk
     for hit in hits:
-        if hit["fact_id"] in matched or len(matched) < limit:
-            matched.setdefault(hit["fact_id"], []).append(hit)
-    if not matched:
+        grouped.setdefault(hit["fact_id"], []).append(hit)
+    if not grouped:
         return ""
-    parts = [f"tarchia recall ({scope}): the memories most similar to this prompt, best first, each by the "
-             "parts of it that matched - use any that bear on it."]
+    # Facts that mention the prompt's rare code names move up; names never add a fact (tarchia/names.py).
+    matched = {fid: grouped[fid] for fid in names.rerank(list(grouped), named.result())[:limit]}
+    parts = [f"tarchia recall ({scope}): the memories most similar to this prompt (and to the code it names), "
+             "best first, each by the parts of it that matched - use any that bear on it."]
     for fid, chunks in matched.items():
         description = chunks[0]["chunk"].split("\n", 1)[0]
         kept, size = [], 0
@@ -96,6 +103,15 @@ def prompt_context(scope: str, prompt: str, limit: int = 5) -> str:
         shown = _join(sorted(kept))
         parts.append(f"=== {fid}: {description}\n{shown}\n[the whole fact: `python -m tarchia show {scope} {fid}`]")
     return "\n\n".join(parts)
+
+
+def _named(scope: str, prompt: str) -> dict:
+    """names.lookup_odata, or {} if it fails: the names only reorder, so recall goes on without them."""
+    try:
+        return names.lookup_odata(scope, prompt[:MAX_PROMPT])
+    except Exception as e:
+        print(f"tarchia: name lookup failed, similarity only: {str(e)[:160]}", file=sys.stderr)
+        return {}
 
 
 def _facts_context(scope: str, prompt: str, limit: int) -> str:

@@ -27,7 +27,7 @@ python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild f
 python -m tarchia stale opteryx_core
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column
 python -m tarchia chunked opteryx_core      # once per scope: fact_chunks + current_chunks and its index, filled (see below)
-python -m tarchia eval opteryx_core <cases.jsonl> [facts|chunks]   # recall@k / MRR over labelled questions (eval/)
+python -m tarchia eval opteryx_core <cases.jsonl> [facts|chunks|named]   # recall@k / MRR over labelled questions (eval/); `named` is what recall does
 python -m tarchia import opteryx_core <memory_dir>   # a Claude Code memory directory becomes the whole of the live facts
 python -m tarchia populate opteryx_core <memory_dir>   # replace facts/anchors/links from files - wipes facts written with remember; code tables untouched
 ```
@@ -43,7 +43,7 @@ The model gets memory in two layers:
 | Hook | Command | What the model gets | Cost |
 | --- | --- | --- | --- |
 | `SessionStart` | `python -m tarchia start <scope>` | The **whole** `MEMORY` index, every entry (one link + one-line summary per fact, no fact bodies), plus the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them | once per session, ~0.9 s |
-| `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts whose chunks best match the prompt (OData `$search` over `current_chunks`), each shown by its matching chunks, up to 1,400 characters, with a `show` command for the whole fact | every prompt, ~1.2 s |
+| `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts whose chunks best match the prompt (OData `$search` over `current_chunks`), moved up when they mention a rare code name the prompt uses (`anchors`, see below), each shown by its matching chunks, up to 1,400 characters, with a `show` command for the whole fact | every prompt, ~1.2 s |
 
 The index is a table of contents that is always there, so the standing rules and traps are seen even when no prompt matches them; recall brings in the detail that bears on the prompt. Anything else is the model's to fetch: `search <scope> "<topic>"` finds facts, `show <scope> <id>` reads one. Each repo has its own store and recall reads only its own; other repos' memory is read on demand.
 
@@ -72,6 +72,15 @@ MiniLM (`minilm-l6-v2:256`) embeds the first 256 WordPiece tokens of a text and 
 Chunk sizes are estimated (`chunks.estimate` over-counts; the vocab is not vendored) and were checked against the live engine: the longest and densest chunks fit the window whole.
 
 **A new scope fills in steps.** A refresh that embeds ~10k new chunks in one statement has killed the worker (it lost its lease, 2026-12-06); ~1,000 per refresh worked (~2 min each). `chunked` loads `fact_chunks` as a growing prefix, 1,000 more each time, and waits for each upload's refresh to land before the next. Creating the view needs the scope's owner. Avoid `remember`/`forget` on the scope until it is full: a write reloads every chunk at once.
+
+## Exact names
+
+Similarity misses a fact that names the very file or function a prompt asks about when the rest of the wording differs. Recall and `search` pull code names out of the prompt with the rules that build `anchors` (`tarchia/names.py`), look up the facts that mention them, and move those facts up. A name counts by how few facts mention it (1/df; names in more than 5 facts are ignored). Names only reorder facts already over the similarity cutoff; they never add one, since a fact matched by name alone was often noise (a ClickBench column like `CounterID` that one fact happens to mention). Measured 2026-12-07, first place:
+
+| | similarity only | with names |
+|---|---|---|
+| 40 prompts that name code (`eval/named_opteryx_core.jsonl`) | 0.72 | 0.95 |
+| the 84 other questions | 0.64 | 0.64 |
 
 ## The code index
 

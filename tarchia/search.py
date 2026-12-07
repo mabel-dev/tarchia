@@ -31,8 +31,9 @@ def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> l
     """)
 
 
-def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.35) -> list:
-    """[{id, description, score, chunk_no, chunk, <status columns>}] best first: each fact once, at its best chunk."""
+def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.35, named: bool = True) -> list:
+    """[{id, description, score, chunk_no, chunk, <status columns>}] best first: each fact once, at its best chunk.
+    With `named`, facts that mention the query's rare code names move up (tarchia/names.py)."""
     q = lit(query)
     hits = run(f"""
         SET match_threshold = {float(threshold)};
@@ -46,6 +47,10 @@ def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.
     for hit in hits:
         if hit["id"] not in best:
             best[hit["id"]] = hit
+    if named:
+        from tarchia import names
+        order = names.rerank(list(best), names.lookup_sql(scope, query))
+        best = {fid: best[fid] for fid in order}
     top = list(best.values())[: int(limit)]
     if not top:
         return []
