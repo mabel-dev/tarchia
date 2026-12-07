@@ -82,6 +82,10 @@ Similarity misses a fact that names the very file or function a prompt asks abou
 | 40 prompts that name code (`eval/named_opteryx_core.jsonl`) | 0.72 | 0.95 |
 | the 84 other questions | 0.64 | 0.64 |
 
+Those 40 prompts were written for the test: each names something only the expected fact mentions. On **real** prompts the gain does not show. 30 past opteryx-core prompts that name code, with every fact recall showed graded blind (2026-12-07): directly relevant facts 27 → 26, prompts whose first fact was directly relevant 9 → 8. Real prompts that name code are mostly mid-task instructions ("copy the new wasm into rugo.dev docs/wasm") whose names rarely point at a fact that answers them. Kept because it costs nothing measurable and helps a targeted question.
+
+The same check over 100 real prompts from the five smaller stores kept recall's cutoff at 0.35: 0.30 showed 74 more facts for 7 more relevant ones, and prompts shown only irrelevant facts went from 12 to 21. Across all 130 prompts about 1 in 5 facts shown was directly relevant; 16 prompts (12%) were shown only irrelevant facts, and 88 (68%) got no directly relevant fact. Most real prompts are mid-task replies no memory answers, so the next gain is in when recall runs, not how it ranks.
+
 ## The code index
 
 `files`, `symbols` and `tokens` come from GitHub, not from a laptop: `.github/workflows/tarchia_index.yaml` in opteryx-core runs `sync ... --oidc` on every push to `main`, checking out tarchia and opteryx-upload beside it, and writes `code_ref` last. `stale` prints the commit it checks against (stderr) and fails if `code_ref` is empty.
