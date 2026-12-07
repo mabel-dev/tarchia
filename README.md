@@ -2,7 +2,7 @@
 
 Agent memory held in Opteryx. Datasets are `tarchia.<scope>.<table>` on opteryx.app.
 
-- Hook reads (`recall`, `start`, `show`) go through the OData service, `$search` over `current_facts`.
+- Hook reads (`recall`, `start`, `show`) go through the OData service; recall is `$search` over `current_chunks`.
 - Writes and fresh reads go through the opteryx-sqlalchemy DBAPI (sibling checkout, `OPTERYX_SQLALCHEMY`), opened on first use.
 - Whole-table rebuilds go through the upload service (sibling `opteryx-upload` checkout, `OPTERYX_UPLOAD`), because the jobs API refuses statements over 256,000 characters.
 - Credentials are `USER:<name>` and `TOKEN:<secret>` lines in `~/.tarchia/token` (mode 600). The code index workflow holds no secret: it authenticates over GitHub OIDC (`--oidc`).
@@ -14,21 +14,25 @@ Agent memory held in Opteryx. Datasets are `tarchia.<scope>.<table>` on opteryx.
 | `links` | fact → fact references (derived) |
 | `files`, `symbols`, `tokens` | the indexed repository's `main` as pushed, rebuilt in CI (derived) |
 | `code_ref` | one row: the ref and commit `files`/`symbols`/`tokens` were built from, and when |
+| `fact_chunks` | each live, unarchived fact cut into pieces of ~200 tokens, each starting with the fact's description, neighbours overlapping (derived, `tarchia/chunks.py`) |
+| `current_chunks` | materialized view over `fact_chunks` with the embedding index `chunk_embedding`; what `search` and `recall` rank (`chunked`) |
 | `current_facts` | materialized view: the latest live version of each fact, `search_column` = `body`, for OData `$search` (`searchable`; a refresh is queued after each write to `facts`, so it is eventually consistent: `show`/`recall` can return the previous version for a while, `from_tarchia` reads fresh) |
 
 ```bash
 python -m tarchia remember opteryx_core <id> [--archived] < memory.md   # add or replace one fact (frontmatter + body)
 python -m tarchia forget opteryx_core <id>                              # tombstone one fact
 python -m tarchia show opteryx_core <id>
-python -m tarchia search opteryx_core "benchmark slow on battery" 5   # MATCH over facts.body, ranked by COSINE_SIMILARITY
+python -m tarchia search opteryx_core "benchmark slow on battery" 5   # facts ranked by their best-matching chunk, with that chunk
 python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild files/symbols/tokens from a checkout of <commit> (CI runs this)
 python -m tarchia stale opteryx_core
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column
+python -m tarchia chunked opteryx_core      # once per scope: fact_chunks + current_chunks and its index, filled (see below)
+python -m tarchia eval opteryx_core <cases.jsonl> [facts|chunks]   # recall@k / MRR over labelled questions (eval/)
 python -m tarchia import opteryx_core <memory_dir>   # a Claude Code memory directory becomes the whole of the live facts
 python -m tarchia populate opteryx_core <memory_dir>   # replace facts/anchors/links from files - wipes facts written with remember; code tables untouched
 ```
 
-Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions only where a fact changed, markers re-derived from the index facts, anchors and links replaced.
+Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions only where a fact changed, markers re-derived from the index facts, anchors, links and chunks replaced. The `current_chunks` refresh that follows embeds only chunk text it has not seen.
 
 ## As Claude Code's memory
 
@@ -39,7 +43,7 @@ The model gets memory in two layers:
 | Hook | Command | What the model gets | Cost |
 | --- | --- | --- | --- |
 | `SessionStart` | `python -m tarchia start <scope>` | The **whole** `MEMORY` index, every entry (one link + one-line summary per fact, no fact bodies), plus the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them | once per session, ~0.9 s |
-| `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts most similar to the prompt (OData `$search` over `current_facts`), bodies inline, each cut at 1,400 characters with a `show` command for the rest | every prompt, ~1.2 s |
+| `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts whose chunks best match the prompt (OData `$search` over `current_chunks`), each shown by its matching chunks, up to 1,400 characters, with a `show` command for the whole fact | every prompt, ~1.2 s |
 
 The index is a table of contents that is always there, so the standing rules and traps are seen even when no prompt matches them; recall brings in the detail that bears on the prompt. Anything else is the model's to fetch: `search <scope> "<topic>"` finds facts, `show <scope> <id>` reads one. Each repo has its own store and recall reads only its own; other repos' memory is read on demand.
 
@@ -47,13 +51,27 @@ Recall says nothing when:
 
 - the prompt is under 25 characters (`MIN_PROMPT`): "yes", "go on", "did you use tarchia?" are replies, not topics;
 - the prompt has no text, e.g. a screenshot alone;
-- no fact scores 0.2 or more (`THRESHOLD`; the embedder scores related text ~0.2–0.45).
+- no chunk scores 0.35 or more (`THRESHOLD`: on the eval cases every expected hit scored 0.37 or more, prompts about nothing in memory 0.22–0.26).
 
-Only the first 4,000 characters of a prompt are matched (`MAX_PROMPT`).
+Only the first 4,000 characters of a prompt are sent (`MAX_PROMPT`), and MiniLM reads only the first ~256 tokens (~1k characters of prose) of that.
 
 **Keep the index under ~10 KB.** Claude Code keeps a hook's context only up to ~10 KB; past it the model gets a 2 KB preview and the rest goes to a file it never reads, silently losing most of the index. `start` sends the whole index, so its size is the sum of its lines: keep each summary to a short hook (~70 characters) and leave dates, paths and numbers in the fact, where `show` has them. 64 entries at that length come to ~8.7 KB of hook output. Check with `echo '{}' | python -m tarchia start <scope> | wc -c`.
 
 A hook failure is reported, not hidden: without tarchia there is no memory.
+
+## Why chunks
+
+MiniLM (`minilm-l6-v2:256`) embeds the first 256 WordPiece tokens of a text and drops the rest: text past ~1.1k characters of prose moves no score. One vector per fact (`current_facts.body_embedding`) therefore saw only the start of each fact, and 91% of `opteryx_core` facts are longer than that. Measured on `eval/` (84 questions, 2026-12-06), top-5 recall:
+
+| | one vector per fact | chunks |
+|---|---|---|
+| answer in the first ~600 characters | 0.79 | 0.89 |
+| answer past character 1,500 | 0.30 | 0.79 |
+| all | 0.58 | 0.85 |
+
+Chunk sizes are estimated (`chunks.estimate` over-counts; the vocab is not vendored) and were checked against the live engine: the longest and densest chunks fit the window whole.
+
+**A new scope fills in steps.** A refresh that embeds ~10k new chunks in one statement has killed the worker (it lost its lease, 2026-12-06); ~1,000 per refresh worked (~2 min each). `chunked` loads `fact_chunks` as a growing prefix, 1,000 more each time, and waits for each upload's refresh to land before the next. Creating the view needs the scope's owner. Avoid `remember`/`forget` on the scope until it is full: a write reloads every chunk at once.
 
 ## The code index
 

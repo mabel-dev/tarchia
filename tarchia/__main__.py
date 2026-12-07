@@ -6,13 +6,15 @@ python -m tarchia recall <scope>   (UserPromptSubmit hook: hook JSON on stdin)
 python -m tarchia start <scope>    (SessionStart hook: the MEMORY index)
 python -m tarchia sync <scope> <tree> <ref> <commit> [--oidc]   (rebuild files/symbols/tokens from a checkout of <commit>; CI)
 python -m tarchia import <scope> <memory_dir>   (a memory directory becomes the whole of the live facts)
-python -m tarchia populate <scope> <memory_dir>   (replace facts/anchors/links via upload; the code tables are CI's)
+python -m tarchia populate <scope> <memory_dir>   (replace facts/anchors/links/chunks via upload; the code tables are CI's)
 python -m tarchia stale <scope>
-python -m tarchia searchable <scope>   (current_facts materialized view, OData $search over body)"""
+python -m tarchia chunked <scope>   (create fact_chunks + the current_chunks view and index, and fill it in steps; needs the scope's owner)
+python -m tarchia eval <scope> <cases.jsonl> [facts|chunks]   (recall@k / MRR of search over labelled questions)
+python -m tarchia searchable <scope>   (current_facts and current_chunks materialized views with their embedding indexes)"""
 
 import sys
 
-from tarchia import code, memory, schema, stale, upload
+from tarchia import chunks, code, memory, schema, stale, upload
 
 command, scope, *rest = sys.argv[1:]
 if command == "remember":
@@ -47,6 +49,7 @@ elif command == "populate":
         ("facts", memory.FACT_COLUMNS, facts),
         ("anchors", memory.ANCHOR_COLUMNS, anchors),
         ("links", memory.LINK_COLUMNS, links),
+        ("fact_chunks", chunks.COLUMNS, chunks.rows(memory.from_dir(memory_dir))),
     ):
         upload.push(f"tarchia.{scope}.{table}", columns, rows)
         print(table, len(rows))
@@ -58,15 +61,27 @@ elif command == "start":
     recall.start(scope)
 elif command == "searchable":
     schema.searchable(scope)
+elif command == "chunked":
+    # One-off per scope: the chunk table, its view and index, then the chunks of the live facts.
+    schema.ensure(scope)
+    schema.chunked(scope)
+    print("chunks", memory.fill_chunks(scope))
 elif command == "stale":
     (indexed,) = stale.indexed(scope)
     print(f"# against {indexed['ref']}@{indexed['commit']}, indexed {indexed['indexed_at']}", file=sys.stderr)
     for row in stale.report(scope):
         print(f"{row['verdict']}\t{row['fact_id']}\t{row['kind']}\t{row['value']}")
 elif command == "search":
-    from tarchia.search import search
+    # Each fact once, at its best-matching chunk; the line under it is where in the fact the match is.
+    from tarchia.search import search_chunks
     query, *limit = rest
-    for row in search(scope, query, *(int(n) for n in limit)):
-        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}")
+    for row in search_chunks(scope, query, *(int(n) for n in limit)):
+        snippet = " ".join(row["chunk"].split("\n", 1)[-1].split())
+        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}\n\t\tchunk {row['chunk_no']}: {snippet[:200]}")
+elif command == "eval":
+    from tarchia import evaluate
+    path, *index = rest
+    ranker = evaluate.RANKERS[index[0] if index else "facts"]
+    print(evaluate.report(evaluate.run(scope, evaluate.load(path), ranker=ranker)))
 else:
     raise SystemExit(__doc__)

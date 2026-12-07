@@ -1,14 +1,21 @@
 """Facts whose body MATCHes a query, best first.
 
-Reads the `current_facts` materialized view, whose embedding index (`body_embedding`) is what
-MATCH scores against; `facts` has no index, and MATCH without one is refused. The view trails a
-sync by one refresh.
+`search` reads the `current_facts` materialized view, whose embedding index (`body_embedding`)
+is what MATCH scores against; `facts` has no index, and MATCH without one is refused. The view
+trails a sync by one refresh. That index embeds only the first 256 tokens (~1k characters) of
+each body, so most of a long fact is invisible to it.
 
-shortcut: the default threshold was tuned for the core static-hash embedder (lexical, scores
-~0.1-0.4 for related text); MiniLM wants ~0.5 - pass `threshold`.
+`search_chunks` reads `current_chunks` instead: every fact cut into pieces the embedder reads
+whole (tarchia/chunks.py). A fact scores as its best chunk, and the chunk is returned with it.
+
+`search` keeps its 0.2 default from the static-hash embedder; `search_chunks` defaults to 0.35, the
+cutoff recall uses (tarchia/recall.py THRESHOLD, measured on the eval/ cases).
 """
 
 from tarchia import lit, run
+
+# Chunks fetched per fact wanted: enough that the best `limit` distinct facts survive the dedupe.
+FANOUT = 8
 
 
 def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> list:
@@ -21,3 +28,27 @@ def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> l
         ORDER BY score DESC
         LIMIT {int(limit)}
     """)
+
+
+def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.35) -> list:
+    """[{id, description, score, chunk_no, chunk}] best first: each fact once, at its best chunk."""
+    q = lit(query)
+    hits = run(f"""
+        SET match_threshold = {float(threshold)};
+        SELECT c.fact_id AS id, c.chunk_no AS chunk_no, c.chunk AS chunk, COSINE_SIMILARITY(c.chunk, {q}) AS score
+        FROM tarchia.{scope}.current_chunks AS c
+        WHERE MATCH (chunk) AGAINST ({q})
+        ORDER BY score DESC
+        LIMIT {int(limit) * FANOUT}
+    """)
+    best = {}
+    for hit in hits:
+        if hit["id"] not in best:
+            best[hit["id"]] = hit
+    top = list(best.values())[: int(limit)]
+    if not top:
+        return []
+    ids = ", ".join(lit(h["id"]) for h in top)
+    described = {r["id"]: r["description"] for r in run(
+        f"SELECT f.id AS id, f.description AS description FROM tarchia.{scope}.current_facts AS f WHERE f.id IN ({ids})")}
+    return [{**h, "description": described.get(h["id"])} for h in top]

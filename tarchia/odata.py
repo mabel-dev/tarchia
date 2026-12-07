@@ -10,12 +10,12 @@ from tarchia import credentials
 ODATA = "https://odata.opteryx.app/api/v4"
 
 
-def facts(scope: str, **params) -> list:
-    """Rows of tarchia.<scope>.current_facts for these OData query options (keys without the `$`)."""
+def facts(scope: str, view: str = "current_facts", **params) -> list:
+    """Rows of tarchia.<scope>.<view> (current_facts, current_chunks) for these OData query options (keys without the `$`)."""
     query = urllib.parse.urlencode({(k if k == "match_threshold" else "$" + k): v for k, v in params.items()})
     auth = base64.b64encode(":".join(credentials()).encode()).decode()
     request = urllib.request.Request(
-        f"{ODATA}/tarchia/{scope}/current_facts?{query}", headers={"Authorization": f"Basic {auth}"}
+        f"{ODATA}/tarchia/{scope}/{view}?{query}", headers={"Authorization": f"Basic {auth}"}
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)["value"]

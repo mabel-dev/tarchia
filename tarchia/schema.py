@@ -2,7 +2,7 @@
 
 `facts` is append-only: a changed memory is a new version row, a removed one a
 tombstone (deleted = TRUE). The local store has no UPDATE/DELETE, and history is
-the point. `anchors`, `links`, `files`, `symbols` and `tokens` are derived and rebuilt.
+the point. `anchors`, `links`, `fact_chunks`, `files`, `symbols` and `tokens` are derived and rebuilt.
 """
 
 from tarchia import run
@@ -17,6 +17,8 @@ TABLES = {
     # basename/root are the value's last and first path segments, for the path match.
     "anchors": "fact_id VARCHAR, kind VARCHAR, value VARCHAR, raw VARCHAR, basename VARCHAR, root VARCHAR",
     "links": "src_id VARCHAR, dst_id VARCHAR, raw VARCHAR",
+    # Each live fact cut to fit the embedder's window (tarchia/chunks.py); search ranks these.
+    "fact_chunks": "fact_id VARCHAR, chunk_no INTEGER, chunk VARCHAR",
     "files": "path VARCHAR, basename VARCHAR, is_dir BOOLEAN",
     "symbols": "name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER",
     "tokens": "name VARCHAR",
@@ -54,3 +56,16 @@ def searchable(scope: str) -> None:
     run(f"ALTER TABLE tarchia.{scope}.current_facts SET TBLPROPERTIES ('search_column' = 'body')")
     # The next refresh embeds every body (MiniLM, on the worker); later refreshes carry vectors forward.
     run(f"CREATE EMBEDDING INDEX body_embedding ON tarchia.{scope}.current_facts (body)")
+    chunked(scope)
+
+
+def chunked(scope: str) -> None:
+    """tarchia.<scope>.current_chunks: `fact_chunks` as a materialized view with an embedding index on `chunk`.
+
+    The index lives on a view, not the table, so the vectors are made by the refresh on the worker,
+    which embeds only chunk text it has not seen before and carries the rest forward.
+    Run once per scope; re-running redefines the view (and re-embeds every chunk).
+    """
+    run(f"CREATE OR REPLACE MATERIALIZED VIEW tarchia.{scope}.current_chunks AS "
+        f"SELECT fact_id, chunk_no, chunk FROM tarchia.{scope}.fact_chunks")
+    run(f"CREATE EMBEDDING INDEX chunk_embedding ON tarchia.{scope}.current_chunks (chunk)")

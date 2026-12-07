@@ -9,8 +9,10 @@ import hashlib
 import json
 import os
 import re
+import sys
+import time
 
-from tarchia import insert, now, run, upload
+from tarchia import chunks, insert, now, run, upload
 from tarchia.schema import current_facts
 
 FACT_COLUMNS = [
@@ -165,13 +167,16 @@ LINK_COLUMNS = ["src_id", "dst_id", "raw"]
 def write(scope: str, sources: dict, current: dict) -> dict:
     """Make `sources` the live facts: new versions for what changed, tombstones for what is gone.
 
-    shortcut: anchors and links are replaced whole, so two writers at once can drop each other's
+    shortcut: anchors, links and chunks are replaced whole, so two writers at once can drop each other's
     until the next write; give them per-fact versions if concurrent sessions make that visible.
     """
     facts, anchors, links, stats = build(sources, current)
     insert(f"tarchia.{scope}.facts", FACT_COLUMNS, facts)
     upload.push(f"tarchia.{scope}.anchors", ANCHOR_COLUMNS, anchors)
     upload.push(f"tarchia.{scope}.links", LINK_COLUMNS, links)
+    pieces = chunks.rows(sources)
+    upload.push(f"tarchia.{scope}.fact_chunks", chunks.COLUMNS, pieces)
+    stats["chunks"] = len(pieces)
     return stats
 
 
@@ -194,3 +199,31 @@ def forget(scope: str, fid: str) -> dict:
         raise SystemExit(f"tarchia: no live fact {fid!r} in {scope}")
     del sources[fid]
     return write(scope, sources, current)
+
+
+def fill_chunks(scope: str, step: int = 1000, wait: int = 1800, poll: int = 45) -> int:
+    """Fill a new scope's `current_chunks` a step at a time; returns the chunk count.
+
+    A refresh that embeds ~10k new chunks at once has killed the worker (2026-12-06), so
+    `fact_chunks` is loaded as a growing prefix, `step` more each time, and each upload's
+    refresh (fired by the view's trigger) must land before the next: the earlier chunks carry
+    their vectors forward, so each refresh embeds only the new step.
+    """
+    pieces = chunks.rows(from_tarchia(scope)[0])
+    view = f"tarchia.{scope}.current_chunks"
+    target = 0
+    while target < len(pieces):
+        target = min(target + step, len(pieces))
+        upload.push(f"tarchia.{scope}.fact_chunks", chunks.COLUMNS, pieces[:target])
+        start = time.time()
+        while True:
+            time.sleep(poll)
+            try:
+                if run(f"SELECT COUNT(*) AS n FROM {view}")[0]["n"] == target:
+                    break
+            except Exception as e:  # the client gives up while the worker is busy; the refresh goes on
+                print(f"tarchia: count failed, retrying: {str(e)[:160]}", file=sys.stderr)
+            if time.time() - start > wait:
+                raise SystemExit(f"tarchia: {view} did not reach {target} rows in {wait}s")
+        print(f"{view}: {target} / {len(pieces)} chunks", file=sys.stderr)
+    return len(pieces)
