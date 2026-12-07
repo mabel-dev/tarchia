@@ -78,3 +78,19 @@ def insert(table: str, columns: list, rows: list) -> None:
         size += len(values) + 1
     if batch:
         run(head + ",".join(batch))
+
+
+STATUS_COLUMNS = "trap,important,open,fixed,ruled,archived,source_modified,version_at"
+_STATUS = (("trap", "⛔ trap"), ("important", "⭐ important"), ("open", "🔴 open"), ("fixed", "✅ fixed"),
+           ("ruled", "RULED"), ("archived", "archived"))
+
+
+def status(row: dict) -> str:
+    """A fact's status flags and when it last changed, e.g. `🔴 open · updated 2026-09-30`: the memory's
+    own `modified` date, else `stored` - when tarchia last took a changed version (an import counts)."""
+    flags = [label for key, label in _STATUS if row.get(key)]
+    if row.get("source_modified"):
+        flags.append(f"updated {str(row['source_modified'])[:10]}")
+    elif row.get("version_at"):
+        flags.append(f"stored {str(row['version_at'])[:10]}")
+    return " · ".join(flags)

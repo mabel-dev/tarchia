@@ -5,7 +5,7 @@ import json
 import urllib.parse
 import urllib.request
 
-from tarchia import credentials
+from tarchia import STATUS_COLUMNS, credentials
 
 ODATA = "https://odata.opteryx.app/api/v4"
 
@@ -31,8 +31,13 @@ def stores() -> list:
 
 
 def fact(scope: str, fid: str) -> dict:
-    """One live fact by id; a missing id is an error, not an empty answer."""
-    rows = facts(scope, filter=f"id eq '{fid.replace(chr(39), chr(39) * 2)}'", select="id,description,kind,body,archived")
-    if len(rows) != 1:
-        raise SystemExit(f"tarchia: {len(rows)} live facts with id {fid!r} in {scope}")
-    return rows[0]
+    """One live fact by id, or by a link's spelling of it: its name, or the id with `-` for `_`
+    (`[[group-limit-key-rule]]` finds `group_limit_key_rule`). A miss is an error, not an empty answer."""
+    tries = list(dict.fromkeys([fid, fid.replace("-", "_")]))
+    quote = lambda v: "'" + v.replace("'", "''") + "'"
+    where = " or ".join([*(f"id eq {quote(t)}" for t in tries), f"name eq {quote(fid)}"])
+    rows = facts(scope, filter=where, select=f"id,name,description,kind,body,{STATUS_COLUMNS}")
+    exact = [r for r in rows if r["id"] == fid] or [r for r in rows if r["id"] in tries] or rows
+    if len(exact) != 1:
+        raise SystemExit(f"tarchia: {len(exact)} live facts with id {fid!r} in {scope}")
+    return exact[0]

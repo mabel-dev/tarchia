@@ -112,6 +112,19 @@ def from_tarchia(scope: str):
     return sources, {r["id"]: r["content_hash"] for r in rows}
 
 
+def link_key(slug: str) -> str:
+    """How a link is matched to a fact: case, `-`/`_` and spaces don't count (`[[a-b]]` is `a_b`)."""
+    return re.sub(r"[-_\s]+", "_", slug.strip().lower())
+
+
+def resolver(names: dict, ids) -> callable:
+    """slug -> fact id or None: an exact name, then an exact id, then either one by `link_key`."""
+    loose = {}
+    for key, fid in [*((fid, fid) for fid in ids), *names.items()]:
+        loose.setdefault(link_key(key), fid)
+    return lambda slug: names.get(slug) or (slug if slug in ids else loose.get(link_key(slug)))
+
+
 def build(sources: dict, current: dict):
     """(facts, anchors, links, stats): fact rows are only the versions that differ from `current` {id: hash}."""
     flags = markers(sources)
@@ -142,6 +155,7 @@ def build(sources: dict, current: dict):
     facts += [(fid, stamp, None, None, None, None, None, False, False, False, False, False, False, True, None) for fid in gone]
 
     links = []
+    resolve = resolver(names, bodies)
     for fid, text in bodies.items():
         seen = set()
         for raw in BACKTICK.findall(text):
@@ -151,9 +165,9 @@ def build(sources: dict, current: dict):
                 parts = found[1].split("/")
                 anchors.append((fid, found[0], found[1], raw, parts[-1], parts[0]))
         for slug in WIKI_LINK.findall(text):
-            links.append((fid, names.get(slug), slug))
+            links.append((fid, resolve(slug), slug))
         for target in MD_LINK.findall(text):
-            links.append((fid, target[:-3] if target[:-3] in bodies else None, target))
+            links.append((fid, resolve(target[:-3]), target))
 
     stats = {"facts": len(bodies), "new_versions": len(facts) - len(gone), "tombstones": len(gone),
              "anchors": len(anchors), "links": len(links)}

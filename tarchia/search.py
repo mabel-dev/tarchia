@@ -12,7 +12,7 @@ whole (tarchia/chunks.py). A fact scores as its best chunk, and the chunk is ret
 cutoff recall uses (tarchia/recall.py THRESHOLD, measured on the eval/ cases).
 """
 
-from tarchia import lit, run
+from tarchia import STATUS_COLUMNS, lit, run
 
 # Chunks fetched per fact wanted: enough that the best `limit` distinct facts survive the dedupe.
 FANOUT = 8
@@ -31,7 +31,7 @@ def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> l
 
 
 def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.35) -> list:
-    """[{id, description, score, chunk_no, chunk}] best first: each fact once, at its best chunk."""
+    """[{id, description, score, chunk_no, chunk, <status columns>}] best first: each fact once, at its best chunk."""
     q = lit(query)
     hits = run(f"""
         SET match_threshold = {float(threshold)};
@@ -49,6 +49,7 @@ def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.
     if not top:
         return []
     ids = ", ".join(lit(h["id"]) for h in top)
-    described = {r["id"]: r["description"] for r in run(
-        f"SELECT f.id AS id, f.description AS description FROM tarchia.{scope}.current_facts AS f WHERE f.id IN ({ids})")}
-    return [{**h, "description": described.get(h["id"])} for h in top]
+    columns = ", ".join(f"f.{c} AS {c}" for c in ["description", *STATUS_COLUMNS.split(",")])
+    described = {r["id"]: r for r in run(
+        f"SELECT f.id AS id, {columns} FROM tarchia.{scope}.current_facts AS f WHERE f.id IN ({ids})")}
+    return [{**described.get(h["id"], {"description": None}), **h} for h in top]

@@ -21,8 +21,8 @@ Agent memory held in Opteryx. Datasets are `tarchia.<scope>.<table>` on opteryx.
 ```bash
 python -m tarchia remember opteryx_core <id> [--archived] < memory.md   # add or replace one fact (frontmatter + body)
 python -m tarchia forget opteryx_core <id>                              # tombstone one fact
-python -m tarchia show opteryx_core <id>
-python -m tarchia search opteryx_core "benchmark slow on battery" 5   # facts ranked by their best-matching chunk, with that chunk
+python -m tarchia show opteryx_core <id>   # a link's spelling works too: [[a-b]] finds a_b; prints the status line (⛔ ⭐ 🔴 ✅ RULED, last change)
+python -m tarchia search opteryx_core "benchmark slow on battery" 5   # facts ranked by their best-matching chunk, with that chunk and the fact's status
 python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild files/symbols/tokens from a checkout of <commit> (CI runs this)
 python -m tarchia stale opteryx_core
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column

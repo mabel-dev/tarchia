@@ -14,7 +14,7 @@ python -m tarchia searchable <scope>   (current_facts and current_chunks materia
 
 import sys
 
-from tarchia import chunks, code, memory, schema, stale, upload
+from tarchia import chunks, code, memory, schema, stale, status, upload
 
 command, scope, *rest = sys.argv[1:]
 if command == "remember":
@@ -29,7 +29,7 @@ elif command == "show":
     from tarchia import odata
     (fid,) = rest
     row = odata.fact(scope, fid)
-    print(f"# {row['id']} ({row['kind']}{', archived' if row['archived'] else ''}): {row['description']}\n\n{row['body']}")
+    print(f"# {row['id']} ({row['kind']}): {row['description']}\nstatus: {status(row) or '-'}\n\n{row['body']}")
 elif command == "sync":
     # No schema.ensure: CI holds only an upload identity, so the tables must already exist.
     tree, ref, commit, *flags = rest
@@ -77,7 +77,8 @@ elif command == "search":
     query, *limit = rest
     for row in search_chunks(scope, query, *(int(n) for n in limit)):
         snippet = " ".join(row["chunk"].split("\n", 1)[-1].split())
-        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}\n\t\tchunk {row['chunk_no']}: {snippet[:200]}")
+        flags = f"\t[{status(row)}]" if status(row) else ""
+        print(f"{row['score']:.3f}\t{row['id']}\t{row['description']}{flags}\n\t\tchunk {row['chunk_no']}: {snippet[:200]}")
 elif command == "eval":
     from tarchia import evaluate
     path, *index = rest
