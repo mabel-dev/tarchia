@@ -118,9 +118,9 @@ The token the workflow gets carries that client's own policies, the same as a PA
 
 ## Code quality
 
-The same walk that builds the code index also yields tidying findings (`tarchia/quality.py`), one row per finding with `check, name, kind, path, line, detail, ref, commit, indexed_at`:
+The same walk that builds the code index also yields tidying findings (`tarchia/quality.py`), one row per finding with `check_name, name, kind, path, line, detail, ref, commit, indexed_at`:
 
-| check | finds | `detail` |
+| `check_name` | finds | `detail` |
 |---|---|---|
 | `possibly_dead` | a function, class, type, constant or macro whose name occurs no more often than it is defined, counting identifiers in the files `tokens` reads | 0 |
 | `long_function` | a function over 200 lines: to the next symbol no more indented than it, the first line back at its indentation (a Python statement, a `}`), or the end of the file | its length |
@@ -137,7 +137,7 @@ With `--quality`, `sync` replaces the table after `code_ref`, so a refused write
 
 1. Create the table (an owner of `opteryx.ops`; the upload uses its declared types):
    ```sql
-   CREATE TABLE opteryx.ops.code_quality (check VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP)
+   CREATE TABLE opteryx.ops.code_quality (check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP)
    ```
 2. Give the opteryx.app client behind the workflow's federated credential `writer` on `opteryx.ops.code_quality` (or `opteryx.ops.*`) in the policy store, beside its `writer` on `tarchia.opteryx_core.*`.
 

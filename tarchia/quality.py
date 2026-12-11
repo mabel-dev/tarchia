@@ -31,10 +31,11 @@ from tarchia import code, now
 LONG_FUNCTION = 200
 CLASH_FILES = 3
 
-COLUMNS = ["check", "name", "kind", "path", "line", "detail", "ref", "commit", "indexed_at"]
-# The table must exist before the first sync writes it (the upload uses its declared types):
+COLUMNS = ["check_name", "name", "kind", "path", "line", "detail", "ref", "commit", "indexed_at"]
+# The table must exist before the first sync writes it (the upload uses its declared types). Not `check`:
+# a SQL keyword, which CREATE TABLE reads as a CHECK constraint.
 #   CREATE TABLE opteryx.ops.code_quality (<TABLE>)
-TABLE = ("check VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, "
+TABLE = ("check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, "
          "ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP")
 DEAD_KINDS = {"function", "class", "type", "constant", "macro", "item"}
 CLASH_KINDS = {"function", "class", "type", "item"}
