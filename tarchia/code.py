@@ -168,7 +168,9 @@ def load(scope: str, root: str, ref: str, commit: str, oidc: bool, quality_table
     result = {"ref": ref, "commit": commit, "files": len(tree.files), "symbols": len(tree.symbols), "tokens": len(tokens)}
     if quality_table:
         from tarchia import quality
-        rows = quality.rows(tree, ref, commit)
+        # The repository the rows came from: GitHub's owner/name in Actions, else the scope.
+        repo = os.environ.get("GITHUB_REPOSITORY") or scope
+        rows = quality.rows(tree, repo, ref, commit)
         upload.push(quality_table, quality.COLUMNS, rows, oidc=oidc)
         result["quality"] = len(rows)
     return result

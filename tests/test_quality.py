@@ -114,10 +114,11 @@ def test_checks(tmp_path):
 
 def test_load_writes_quality_after_the_index(tmp_path, monkeypatch):
     pushed = []
+    monkeypatch.setenv("GITHUB_REPOSITORY", "mabel-dev/opteryx-core")
     monkeypatch.setattr(code.upload, "push", lambda table, columns, rows, oidc: pushed.append((table, columns, rows)))
     result = code.load("s", make_tree(tmp_path), "main", "abc", oidc=True, quality_table="opteryx.ops.code_quality")
     assert [t for t, *_ in pushed] == ["tarchia.s.files", "tarchia.s.symbols", "tarchia.s.tokens",
                                        "tarchia.s.code_ref", "opteryx.ops.code_quality"]
     table, columns, rows = pushed[-1]
     assert columns == quality.COLUMNS and result["quality"] == len(rows) == 9
-    assert all(row[6:8] == ("main", "abc") for row in rows)
+    assert all(row[0] == "mabel-dev/opteryx-core" and row[7:9] == ("main", "abc") for row in rows)

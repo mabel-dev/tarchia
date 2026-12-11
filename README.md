@@ -118,7 +118,7 @@ The token the workflow gets carries that client's own policies, the same as a PA
 
 ## Code quality
 
-The same walk that builds the code index also yields tidying findings (`tarchia/quality.py`), one row per finding with `check_name, name, kind, path, line, detail, ref, commit, indexed_at`:
+The same walk that builds the code index also yields tidying findings (`tarchia/quality.py`), one row per finding with `repo, check_name, name, kind, path, line, detail, ref, commit, indexed_at` (`repo` is `GITHUB_REPOSITORY` in Actions, else the scope):
 
 | `check_name` | finds | `detail` |
 |---|---|---|
@@ -133,11 +133,11 @@ python -m tarchia.quality <tree> [top]   # dry run: counts and the top rows of e
 python -m tarchia sync opteryx_core <tree> <ref> <commit> --oidc --quality opteryx.ops.code_quality
 ```
 
-With `--quality`, `sync` replaces the table after `code_ref`, so a refused write leaves the index complete but fails the job. Before adding `--quality opteryx.ops.code_quality` to the `sync` step of opteryx-core's `.github/workflows/tarchia_index.yaml`:
+The table holds one repository: each sync replaces all of it, so a second repository syncing into it would wipe the first one's rows; give that one its own table. With `--quality`, `sync` replaces the table after `code_ref`, so a refused write leaves the index complete but fails the job. Before adding `--quality opteryx.ops.code_quality` to the `sync` step of opteryx-core's `.github/workflows/tarchia_index.yaml`:
 
 1. Create the table (an owner of `opteryx.ops`; the upload uses its declared types):
    ```sql
-   CREATE TABLE opteryx.ops.code_quality (check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP)
+   CREATE TABLE opteryx.ops.code_quality (repo VARCHAR, check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP)
    ```
 2. Give the opteryx.app client behind the workflow's federated credential `writer` on `opteryx.ops.code_quality` (or `opteryx.ops.*`) in the policy store, beside its `writer` on `tarchia.opteryx_core.*`.
 

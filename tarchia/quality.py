@@ -31,11 +31,11 @@ from tarchia import code, now
 LONG_FUNCTION = 200
 CLASH_FILES = 3
 
-COLUMNS = ["check_name", "name", "kind", "path", "line", "detail", "ref", "commit", "indexed_at"]
+COLUMNS = ["repo", "check_name", "name", "kind", "path", "line", "detail", "ref", "commit", "indexed_at"]
 # The table must exist before the first sync writes it (the upload uses its declared types). Not `check`:
 # a SQL keyword, which CREATE TABLE reads as a CHECK constraint.
 #   CREATE TABLE opteryx.ops.code_quality (<TABLE>)
-TABLE = ("check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, "
+TABLE = ("repo VARCHAR, check_name VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, "
          "ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP")
 DEAD_KINDS = {"function", "class", "type", "constant", "macro", "item"}
 CLASH_KINDS = {"function", "class", "type", "item"}
@@ -122,9 +122,9 @@ def findings(tree: code.Tree) -> dict:
     return {check: sorted(fn(tree), key=lambda r: (-r[4], r[0], r[2], r[3])) for check, fn in CHECKS.items()}
 
 
-def rows(tree: code.Tree, ref: str, commit: str) -> list:
+def rows(tree: code.Tree, repo: str, ref: str, commit: str) -> list:
     at = now()
-    return [(check, *row, ref, commit, at) for check, found in findings(tree).items() for row in found]
+    return [(repo, check, *row, ref, commit, at) for check, found in findings(tree).items() for row in found]
 
 
 if __name__ == "__main__":
