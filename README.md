@@ -23,7 +23,7 @@ python -m tarchia remember opteryx_core <id> [--archived] < memory.md   # add or
 python -m tarchia forget opteryx_core <id>                              # tombstone one fact
 python -m tarchia show opteryx_core <id>   # a link's spelling works too: [[a-b]] finds a_b; prints the status line (⛔ ⭐ 🔴 ✅ RULED, last change)
 python -m tarchia search opteryx_core "benchmark slow on battery" 5   # facts ranked by their best-matching chunk, with that chunk and the fact's status
-python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild files/symbols/tokens from a checkout of <commit> (CI runs this)
+python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc] [--quality <table>]   # rebuild files/symbols/tokens from a checkout of <commit> (CI runs this); see Code quality
 python -m tarchia stale opteryx_core
 python -m tarchia file opteryx_core opteryx/managers/execution/compiler.py   # every fact about one file, ranked
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column
@@ -115,3 +115,30 @@ python scripts/register_federated_credential.py <client_id> \
 ```
 
 The token the workflow gets carries that client's own policies, the same as a PAT for it would: the client must hold `writer` on `tarchia.opteryx_core.*` in the policy store. A `--permission` on the federated credential is stored but not applied to the token.
+
+## Code quality
+
+The same walk that builds the code index also yields tidying findings (`tarchia/quality.py`), one row per finding with `check, name, kind, path, line, detail, ref, commit, indexed_at`:
+
+| check | finds | `detail` |
+|---|---|---|
+| `possibly_dead` | a function, class, type, constant or macro whose name occurs no more often than it is defined, counting identifiers in the files `tokens` reads | 0 |
+| `long_function` | a function over 200 lines: to the next symbol no more indented than it, the first line back at its indentation (a Python statement, a `}`), or the end of the file | its length |
+| `clashing_name` | a module-level (column 0) function or class whose name is defined in 3+ files; a `.pyx`/`.pxd` or `.h`/`.cpp` pair is one file; one row per definition | the file count |
+
+Code under `dev/`, `tests/` and `third_party/` (at any depth), `test_*` and `*_test` files, dunder names, `main` and `pytest_*` hooks are not reported; their uses still count. "Possibly" dead: a name reached only through `getattr`, a string, a trait or base class outside the tree, or another repository reads dead too (opteryx-core's `render_*` planner renderers and Rust `Dialect::supports_*` overrides are the main cases). 200 lines is about four screens; the length runs long (comments, docstrings and blank lines count), and at 100 the list triples (101 to 356) with little gain. Methods are left out of `clashing_name` because an override is meant to share its name.
+
+```bash
+python -m tarchia.quality <tree> [top]   # dry run: counts and the top rows of each check, uploads nothing
+python -m tarchia sync opteryx_core <tree> <ref> <commit> --oidc --quality opteryx.ops.code_quality
+```
+
+With `--quality`, `sync` replaces the table after `code_ref`, so a refused write leaves the index complete but fails the job. Before adding `--quality opteryx.ops.code_quality` to the `sync` step of opteryx-core's `.github/workflows/tarchia_index.yaml`:
+
+1. Create the table (an owner of `opteryx.ops`; the upload uses its declared types):
+   ```sql
+   CREATE TABLE opteryx.ops.code_quality (check VARCHAR, name VARCHAR, kind VARCHAR, path VARCHAR, line INTEGER, detail INTEGER, ref VARCHAR, commit VARCHAR, indexed_at TIMESTAMP)
+   ```
+2. Give the opteryx.app client behind the workflow's federated credential `writer` on `opteryx.ops.code_quality` (or `opteryx.ops.*`) in the policy store, beside its `writer` on `tarchia.opteryx_core.*`.
+
+Measured on opteryx-core `main` at `af7416b` (2026-12-11, a `git archive`, as CI sees it): 231 `possibly_dead`, 101 `long_function`, 260 `clashing_name`. Most of the noise had been the C++ function pattern taking calls for definitions (`throw std::invalid_argument(`, `printf(`, `nb::arg(`, `CHECK(`, multi-line `Type var(args,`, macro bodies): tightened, C++ `function` symbols went from 9,055 to 6,318 with Python and Cython symbols unchanged, and the three checks from 320 / 106 / 272 rows to 231 / 101 / 260.

@@ -6,7 +6,7 @@ python -m tarchia recall <scope>   (UserPromptSubmit hook: hook JSON on stdin)
 python -m tarchia start <scope>    (SessionStart hook: the MEMORY index)
 python -m tarchia touched <scope>  (PostToolUse hook on Read/Edit/Write: facts about the file, once per session)
 python -m tarchia file <scope> <path>   (every fact about one file, ranked)
-python -m tarchia sync <scope> <tree> <ref> <commit> [--oidc]   (rebuild files/symbols/tokens from a checkout of <commit>; CI)
+python -m tarchia sync <scope> <tree> <ref> <commit> [--oidc] [--quality <table>]   (rebuild files/symbols/tokens from a checkout of <commit>; CI. --quality: also replace <table> with tarchia.quality's findings)
 python -m tarchia import <scope> <memory_dir>   (a memory directory becomes the whole of the live facts)
 python -m tarchia populate <scope> <memory_dir>   (replace facts/anchors/links/chunks via upload; the code tables are CI's)
 python -m tarchia stale <scope>
@@ -35,9 +35,11 @@ elif command == "show":
 elif command == "sync":
     # No schema.ensure: CI holds only an upload identity, so the tables must already exist.
     tree, ref, commit, *flags = rest
-    if flags not in ([], ["--oidc"]):
+    oidc = "--oidc" in flags
+    flags = [f for f in flags if f != "--oidc"]
+    if flags and (len(flags) != 2 or flags[0] != "--quality"):
         raise SystemExit(__doc__)
-    print(code.load(scope, tree, ref, commit, oidc=bool(flags)))
+    print(code.load(scope, tree, ref, commit, oidc=oidc, quality_table=flags[1] if flags else None))
 elif command == "import":
     (memory_dir,) = rest
     schema.ensure(scope)

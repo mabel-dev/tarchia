@@ -1,11 +1,14 @@
 """Rebuild tarchia.<scope>.files/symbols/tokens from a checkout of one commit, and record it in code_ref.
 
 Run by a GitHub Actions workflow in the indexed repository on every push to main, so the
-index is main as pushed: local and uncommitted code is not in it.
+index is main as pushed: local and uncommitted code is not in it. `scan` is the one walk; with
+`--quality`, tarchia.quality's findings come from the same walk.
 """
 
 import os
 import re
+from collections import Counter
+from typing import NamedTuple
 
 from tarchia import now, upload
 
@@ -19,7 +22,9 @@ NO_TOKENS = {"scratch"}
 TOKEN_SUFFIXES = (".py", ".pyx", ".pxd", ".pxi", ".h", ".hpp", ".c", ".cc", ".cpp", ".rs",
                   ".toml", ".cfg", ".yaml", ".yml", ".sh", ".sql", ".slt", ".json")
 TOKEN_NAMES = ("Makefile",)
-TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
+# Every identifier is counted (tarchia.quality reads how often a name occurs); `tokens` keeps those of 4+.
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MIN_TOKEN = 4
 
 PY = [
     (re.compile(r"^\s*(?:async\s+)?def\s+(\w+)"), "function"),
@@ -29,12 +34,31 @@ PY = [
     (re.compile(r"^\s*ctypedef\b.*?\b(\w+)\s*$"), "type"),
     (re.compile(r"^\s*(_*[A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?="), "constant"),
 ]
+# A C/C++ function definition is a return type, then the (maybe qualified) name and `(`, with no `;`
+# after it. Calls are told apart by having no type before the name (`printf(`, `nb::arg(`, `CHECK(`)
+# or by starting with a statement keyword (`throw std::invalid_argument(`, `return f(`). Lines
+# ending in `\` are macro bodies, whose "functions" are named by a macro parameter.
+_CPP_STATEMENT = "if|for|while|switch|return|else|do|case|default|throw|new|delete|goto|sizeof|co_return|co_await|co_yield"
+_CPP_TYPE = r"\w[\w:]*(?:<[^();]*>)?(?:\s*[*&]+)?"
+# What follows `(` must read as parameters - nothing, `void`, `...` or a type then a name - not arguments:
+# `ChunkPageSource pages(cache, col,` and `VectorOwner owner(v,` construct a variable over several lines.
+_CPP_PARAMS = (r"\((?=\s*(?:\)|$|\.\.\.|(?:(?:const|volatile|struct|unsigned|signed|long)\s+)*[\w:]+(?:<[^()]*>)?"
+               r"(?:\s*[*&]+\s*|\s+)(?:\w+)?\s*(?:[,)=\[]|$)))")
 CPP = [
     (re.compile(r"^\s*#\s*define\s+(\w+)"), "macro"),
     (re.compile(r"^\s*(?:typedef\s+)?(?:struct|class|enum(?:\s+class)?|union)\s+(\w+)\s*[{:]?\s*$"), "type"),
     (re.compile(r"^\s*(?:typedef\s+)?(?:struct|class|enum(?:\s+class)?|union)\s+(\w+)\s*[{:]"), "type"),
     (re.compile(r"^\s*}\s*(\w+)\s*;"), "type"),
-    (re.compile(r"^(?!\s*(?:if|for|while|switch|return|else|do|case)\b)[\w:<>,\*&\s]*?\b(\w+)\s*\([^;]*$"), "function"),
+    (re.compile(rf"^(?!\s*(?:{_CPP_STATEMENT})\b)(?!.*\\\s*$)\s*(?:template\s*<[^()]*>\s*)?"
+                r'(?:extern\s+"C"\s+)?'
+                rf"(?:{_CPP_TYPE}\s+)*{_CPP_TYPE}(?:\s+|(?<=[*&]))"
+                rf"(?:\w+::)*~?(\w+)\s*{_CPP_PARAMS}[^;]*$"), "function"),
+    # The return type on the line above: the name starts the line (`run_pipeline(Pipeline& p) {`,
+    # `Foo::~Foo() {`). Upper-case unqualified names there are macro calls (`NB_MODULE(m, x) {`).
+    (re.compile(r"^(?!(?:static_assert|alignas|decltype|extern|typedef|using)\b)"
+                rf"(?:(?:\w+::)+~?(\w+)|([a-z_]\w*))\s*{_CPP_PARAMS}[^;]*$"), "function"),    # A body a macro opens (`NB_MODULE(draken_native, m) {`): not a name to report, but it ends the
+    # function above it for tarchia.quality's length.
+    (re.compile(r"^([A-Z][A-Z0-9_]*)\s*\(.*\)\s*\{\s*$"), "block"),
 ]
 RS = [(re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:fn|struct|enum|trait|const|static|type)\s+(\w+)"), "item")]
 LANGS = {".py": PY, ".pyx": PY, ".pxd": PY, ".pxi": PY,
@@ -59,9 +83,19 @@ FILE_COLUMNS = ["path", "basename", "is_dir"]
 SYMBOL_COLUMNS = ["name", "kind", "path", "line"]
 
 
-def build(root: str):
-    """(files, symbols, tokens) rows for the tree at `root`."""
-    files, symbols, tokens = [], [], set()
+class Tree(NamedTuple):
+    files: list      # (path, basename, is_dir)
+    symbols: list    # (name, kind, path, line)
+    uses: Counter    # identifier -> occurrences across the tokenised files (`tokens` is its keys of 4+ characters)
+    lines: dict      # path -> line count, for files mined for symbols
+    indent: dict     # (path, line) -> indentation of each symbol's line
+    closers: dict    # path -> [(line, indent)] of lines that can end a block: in Python and Cython any
+                     # statement (not a comment or a closing bracket), elsewhere a line starting with `}`
+
+
+def scan(root: str) -> Tree:
+    """One walk of the tree at `root`: the index rows, and what tarchia.quality needs besides."""
+    files, symbols, uses, lines, indent, closers = [], [], Counter(), {}, {}, {}
     for directory, dirs, names in walk(root):
         rel_dir = os.path.relpath(directory, root)
         top = rel_dir.split(os.sep)[0]
@@ -78,33 +112,63 @@ def build(root: str):
             tokenise = top not in NO_TOKENS and (name.endswith(TOKEN_SUFFIXES) or name in TOKEN_NAMES)
             if rules is None and not tokenise:
                 continue
+            number, continued, ends = 0, False, []
             with open(path, encoding="utf-8", errors="replace") as f:
                 for number, line in enumerate(f, 1):
                     if tokenise:
-                        tokens.update(TOKEN.findall(line))
-                    for pattern, kind in rules or ():
+                        uses.update(WORD.findall(line))
+                    if rules is None:
+                        continue
+                    stripped = line.lstrip(" \t")
+                    depth = len(line) - len(stripped)
+                    if stripped.strip() and (stripped[0] not in "#)]}" if rules is PY else stripped[0] == "}"):
+                        ends.append((number, depth))
+                    # A line after a `\` continues the one before (a macro body): it defines nothing.
+                    after_continuation, continued = continued, line.rstrip().endswith("\\")
+                    for pattern, kind in () if after_continuation else rules or ():
                         m = pattern.match(line)
                         if m:
-                            symbols.append((m.group(1), kind, rel, number))
+                            symbols.append((m.group(m.lastindex), kind, rel, number))
+                            indent[rel, number] = depth
                             break
+            if rules is not None:
+                lines[rel], closers[rel] = number, ends
+    return Tree(files, symbols, uses, lines, indent, closers)
 
-    return files, symbols, [(t,) for t in sorted(tokens)]
+
+def token_rows(uses: Counter) -> list:
+    return [(t,) for t in sorted(t for t in uses if len(t) >= MIN_TOKEN)]
+
+
+def build(root: str):
+    """(files, symbols, tokens) rows for the tree at `root`."""
+    tree = scan(root)
+    return tree.files, tree.symbols, token_rows(tree.uses)
 
 
 REF_COLUMNS = ["ref", "commit", "indexed_at"]
 
 
-def load(scope: str, root: str, ref: str, commit: str, oidc: bool) -> dict:
+def load(scope: str, root: str, ref: str, commit: str, oidc: bool, quality_table: str = None) -> dict:
     """Replace files/symbols/tokens with the tree at `root`, which is `commit` on `ref`.
 
-    code_ref is written last: it names a commit only once all three tables hold it.
+    code_ref is written last: it names a commit only once all three tables hold it. With
+    `quality_table` (e.g. opteryx.ops.code_quality), the same walk's tarchia.quality findings then
+    replace that table; the index is already complete if that write is refused.
     """
-    files, symbols, tokens = build(root)
+    tree = scan(root)
+    tokens = token_rows(tree.uses)
     for table, columns, rows in (
-        ("files", FILE_COLUMNS, files),
-        ("symbols", SYMBOL_COLUMNS, symbols),
+        ("files", FILE_COLUMNS, tree.files),
+        ("symbols", SYMBOL_COLUMNS, tree.symbols),
         ("tokens", ["name"], tokens),
         ("code_ref", REF_COLUMNS, [(ref, commit, now())]),
     ):
         upload.push(f"tarchia.{scope}.{table}", columns, rows, oidc=oidc)
-    return {"ref": ref, "commit": commit, "files": len(files), "symbols": len(symbols), "tokens": len(tokens)}
+    result = {"ref": ref, "commit": commit, "files": len(tree.files), "symbols": len(tree.symbols), "tokens": len(tokens)}
+    if quality_table:
+        from tarchia import quality
+        rows = quality.rows(tree, ref, commit)
+        upload.push(quality_table, quality.COLUMNS, rows, oidc=oidc)
+        result["quality"] = len(rows)
+    return result
