@@ -155,8 +155,17 @@ def load(scope: str, root: str, ref: str, commit: str, oidc: bool, quality_table
     code_ref is written last: it names a commit only once all three tables hold it. With
     `quality_table` (e.g. opteryx.ops.code_quality), the same walk's tarchia.quality findings then
     replace that table; the index is already complete if that write is refused.
+
+    Refused before any write when `ref` or `commit` is blank or `root` holds no symbols: each table
+    is replaced whole, so a wrong path (an unset $GITHUB_WORKSPACE) would otherwise empty the index.
     """
+    if not ref or not commit:
+        raise SystemExit(f"refused - ref {ref!r} and commit {commit!r} must both be given")
+    if not os.path.isdir(root):
+        raise SystemExit(f"refused - {root!r} is not a directory")
     tree = scan(root)
+    if not tree.symbols:
+        raise SystemExit(f"refused - no symbols under {root!r}: not a checkout of the indexed repository")
     tokens = token_rows(tree.uses)
     for table, columns, rows in (
         ("files", FILE_COLUMNS, tree.files),

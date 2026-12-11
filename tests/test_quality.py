@@ -1,6 +1,8 @@
 import os
 import textwrap
 
+import pytest
+
 from tarchia import code, quality
 
 BIG_BODY = "".join(f"    x{i} = {i}\n" for i in range(250))
@@ -122,3 +124,15 @@ def test_load_writes_quality_after_the_index(tmp_path, monkeypatch):
     table, columns, rows = pushed[-1]
     assert columns == quality.COLUMNS and result["quality"] == len(rows) == 9
     assert all(row[0] == "mabel-dev/opteryx-core" and row[7:9] == ("main", "abc") for row in rows)
+
+
+def test_load_refuses_before_writing(tmp_path, monkeypatch):
+    pushed = []
+    monkeypatch.setattr(code.upload, "push", lambda *a, **k: pushed.append(a))
+    root = make_tree(tmp_path / "tree")
+    (tmp_path / "empty").mkdir()
+    for args in ((str(tmp_path / "missing"), "main", "abc"), (str(tmp_path / "empty"), "main", "abc"),
+                 (root, "", "abc"), (root, "main", "")):
+        with pytest.raises(SystemExit, match="refused"):
+            code.load("s", *args, oidc=True, quality_table="opteryx.ops.code_quality")
+    assert pushed == []
