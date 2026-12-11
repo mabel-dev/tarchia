@@ -4,6 +4,8 @@ python -m tarchia show <scope> <id>
 python -m tarchia search <scope> <query> [limit]
 python -m tarchia recall <scope>   (UserPromptSubmit hook: hook JSON on stdin)
 python -m tarchia start <scope>    (SessionStart hook: the MEMORY index)
+python -m tarchia touched <scope>  (PostToolUse hook on Read/Edit/Write: facts about the file, once per session)
+python -m tarchia file <scope> <path>   (every fact about one file, ranked)
 python -m tarchia sync <scope> <tree> <ref> <commit> [--oidc]   (rebuild files/symbols/tokens from a checkout of <commit>; CI)
 python -m tarchia import <scope> <memory_dir>   (a memory directory becomes the whole of the live facts)
 python -m tarchia populate <scope> <memory_dir>   (replace facts/anchors/links/chunks via upload; the code tables are CI's)
@@ -63,6 +65,13 @@ elif command == "recall":
 elif command == "start":
     from tarchia import recall
     recall.start(scope)
+elif command == "touched":
+    from tarchia import filefacts
+    filefacts.hook(scope)
+elif command == "file":
+    from tarchia import filefacts
+    (path,) = rest
+    filefacts.report(scope, path)
 elif command == "searchable":
     schema.searchable(scope)
 elif command == "chunked":

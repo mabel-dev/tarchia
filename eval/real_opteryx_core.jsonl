@@ -1,0 +1,4 @@
+{"query": "tell me about how to read parquet files", "expect": "feedback_use_rugo_not_pyarrow_to_read_parquet", "where": "real"}
+{"query": "native coverage upload", "expect": "native_coverage_upload_oidc_2026_12_04", "where": "real"}
+{"query": "what format do we store embedding vectors in when writing parquet", "expect": "parquet_finite_vector_is_the_embedding_column_format", "where": "real"}
+{"query": "does a COSINE_DISTANCE sort drop rows with NULL embeddings", "expect": "vector_index_programme_rulings_2026_10_01", "where": "real"}

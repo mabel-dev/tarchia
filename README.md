@@ -25,6 +25,7 @@ python -m tarchia show opteryx_core <id>   # a link's spelling works too: [[a-b]
 python -m tarchia search opteryx_core "benchmark slow on battery" 5   # facts ranked by their best-matching chunk, with that chunk and the fact's status
 python -m tarchia sync opteryx_core <tree> <ref> <commit> [--oidc]   # rebuild files/symbols/tokens from a checkout of <commit> (CI runs this)
 python -m tarchia stale opteryx_core
+python -m tarchia file opteryx_core opteryx/managers/execution/compiler.py   # every fact about one file, ranked
 python -m tarchia searchable opteryx_core   # once per scope: current_facts materialized view + search_column
 python -m tarchia chunked opteryx_core      # once per scope: fact_chunks + current_chunks and its index, filled (see below)
 python -m tarchia eval opteryx_core <cases.jsonl> [facts|chunks|named]   # recall@k / MRR over labelled questions (eval/); `named` is what recall does
@@ -38,12 +39,13 @@ Every `remember`/`forget` rebuilds from all live facts (~10 s): new versions onl
 
 tarchia holds memory about the architecture and the system. Memory specific to one machine (its perf traps, local env, LAN boxes) stays in that machine's memory folder, indexed by its local `MEMORY.md`, which Claude Code loads itself. Hooks in the project's `.claude/settings.local.json`:
 
-The model gets memory in two layers:
+The model gets memory in three layers:
 
 | Hook | Command | What the model gets | Cost |
 | --- | --- | --- | --- |
 | `SessionStart` | `python -m tarchia start <scope>` | The **whole** `MEMORY` index, every entry (one link + one-line summary per fact, no fact bodies), plus the other stores this identity can read (every `tarchia.<store>.current_facts` in the OData service document) and how to `search`/`show` them | once per session, ~0.9 s |
 | `UserPromptSubmit` | `python -m tarchia recall <scope>` | Up to **five** facts whose chunks best match the prompt (OData `$search` over `current_chunks`), moved up when they mention a rare code name the prompt uses (`anchors`, see below), each shown by its matching chunks, up to 1,400 characters, with a `show` command for the whole fact | every prompt, ~1.2 s |
+| `PostToolUse` (matcher `Read\|Edit\|MultiEdit\|Write`) | `python -m tarchia touched <scope>` | The first time the session touches a file: up to **eight** facts about it, one line each (id, status, what they name of it, description), with a `file` command for the rest | once per file, ~1.5 s |
 
 The index is a table of contents that is always there, so the standing rules and traps are seen even when no prompt matches them; recall brings in the detail that bears on the prompt. Anything else is the model's to fetch: `search <scope> "<topic>"` finds facts, `show <scope> <id>` reads one. Each repo has its own store and recall reads only its own; other repos' memory is read on demand.
 
@@ -85,6 +87,18 @@ Similarity misses a fact that names the very file or function a prompt asks abou
 Those 40 prompts were written for the test: each names something only the expected fact mentions. On **real** prompts the gain does not show. 30 past opteryx-core prompts that name code, with every fact recall showed graded blind (2026-12-07): directly relevant facts 27 → 26, prompts whose first fact was directly relevant 9 → 8. Real prompts that name code are mostly mid-task instructions ("copy the new wasm into rugo.dev docs/wasm") whose names rarely point at a fact that answers them. Kept because it costs nothing measurable and helps a targeted question.
 
 The same check over 100 real prompts from the five smaller stores kept recall's cutoff at 0.35: 0.30 showed 74 more facts for 7 more relevant ones, and prompts shown only irrelevant facts went from 12 to 21. Across all 130 prompts about 1 in 5 facts shown was directly relevant; 16 prompts (12%) were shown only irrelevant facts, and 88 (68%) got no directly relevant fact. Most real prompts are mid-task replies no memory answers, so the next gain is in when recall runs, not how it ranks.
+
+## Facts about the file being touched
+
+Most real prompts are mid-task replies no memory matches, but the files the model reads and edits are what memories are about. `touched` (`tarchia/filefacts.py`) finds the facts about a file from their anchors:
+
+- a `path` anchor equal to the file's repo path or its tail: 2;
+- a `filename` anchor equal to its basename: 2, divided by the files on `main` with that basename (`__init__.py` counts for little);
+- a `symbol` anchor naming something the file defines (`symbols`): 1, divided by the files on `main` defining that name, at most 3 in all.
+
+A fact needs 1 or more to be listed; ⛔ adds 1.5 and ⭐ or 🔴 add 0.5 each, so traps come first. Archived facts and the index facts are left out. A file not on `main` is matched by `path` anchors only.
+
+Each file is answered once per session, and each fact listed once (a temp file per `session_id`), so reading the same directory does not repeat itself. The answer is one line per fact, not the fact: `compiler.py` is named by ~100 facts, and eight lines come to under 3 KB. Three OData round trips, ~1.5 s, paid on the first touch of each file.
 
 ## The code index
 
