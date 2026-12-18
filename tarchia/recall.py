@@ -19,12 +19,12 @@ from tarchia import names, odata
 MIN_PROMPT = 25
 # shortcut: only the head of a long prompt is matched; split into chunks if pasted logs bury the question.
 MAX_PROMPT = 4000
-# MiniLM over the chunk index (2026-12-06, eval/ cases): every expected hit in the top 5 scored >= 0.37,
-# prompts about nothing in memory scored 0.22-0.26.
-THRESHOLD = 0.35
+# Qwen3 over the chunk index (2026-12-18, 124 eval/ cases on opteryx_core): every expected hit in the top 5
+# scored >= 0.479; 24 prompts about nothing in memory scored 0.22-0.52, 4 of them above this.
+THRESHOLD = 0.45
 # Stores without `current_chunks` (not yet `chunked`) are recalled from `current_facts`, one vector
-# per fact: MiniLM on whole facts, the cutoff it had before chunks.
-FACTS_THRESHOLD = 0.3
+# per fact: Qwen3 on whole facts (2026-12-18) put every expected top-5 hit at >= 0.501.
+FACTS_THRESHOLD = 0.45
 # Claude Code keeps a hook's context only up to ~10 KB (past it the model gets a 2 KB preview), so five
 # facts get ~1.4 KB each (7k of text): a fact's best-matching chunks (~560 chars each) up to that.
 MAX_BODY = 1400

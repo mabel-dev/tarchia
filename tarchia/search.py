@@ -8,8 +8,7 @@ each body, so most of a long fact is invisible to it.
 `search_chunks` reads `current_chunks` instead: every fact cut into pieces the embedder reads
 whole (tarchia/chunks.py). A fact scores as its best chunk, and the chunk is returned with it.
 
-`search` keeps its 0.2 default from the static-hash embedder; `search_chunks` defaults to 0.35, the
-cutoff recall uses (tarchia/recall.py THRESHOLD, measured on the eval/ cases).
+Both default to 0.45, the cutoff recall uses (tarchia/recall.py, measured for Qwen3 on the eval/ cases).
 """
 
 from tarchia import STATUS_COLUMNS, lit, run
@@ -18,7 +17,7 @@ from tarchia import STATUS_COLUMNS, lit, run
 FANOUT = 8
 
 
-def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> list:
+def search(scope: str, query: str, limit: int = 10, threshold: float = 0.45) -> list:
     q = lit(query)
     return run(f"""
         SET match_threshold = {float(threshold)};
@@ -31,7 +30,7 @@ def search(scope: str, query: str, limit: int = 10, threshold: float = 0.2) -> l
     """)
 
 
-def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.35, named: bool = True) -> list:
+def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.45, named: bool = True) -> list:
     """[{id, description, score, chunk_no, chunk, <status columns>}] best first: each fact once, at its best chunk.
     With `named`, facts that mention the query's rare code names move up (tarchia/names.py)."""
     q = lit(query)
@@ -62,10 +61,10 @@ def search_chunks(scope: str, query: str, limit: int = 10, threshold: float = 0.
 
 
 def search_any(scope: str, query: str, limit: int = 10) -> list:
-    """`search_chunks`, or `search` (one vector per fact, 0.3 as recall uses) for a store with no chunk index yet."""
+    """`search_chunks`, or `search` (one vector per fact) for a store with no chunk index yet."""
     try:
         return search_chunks(scope, query, limit)
     except Exception as e:  # the DBAPI raises its own ProgrammingError; only a missing chunk view falls back
         if "current_chunks" not in str(e):
             raise
-        return search(scope, query, limit, threshold=0.3)
+        return search(scope, query, limit)

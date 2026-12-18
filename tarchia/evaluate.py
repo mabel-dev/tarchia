@@ -40,7 +40,7 @@ def load(path: str) -> list:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def run(scope: str, cases: list, ranker=rank_by_search, cutoff: float = 0.2) -> dict:
+def run(scope: str, cases: list, ranker=rank_by_search, cutoff: float = 0.45) -> dict:
     rows = []
     for case in cases:
         expect = case["expect"] if isinstance(case["expect"], list) else [case["expect"]]
