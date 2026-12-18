@@ -12,7 +12,8 @@ ODATA = "https://odata.opteryx.app/api/v4"
 
 
 # $search matches by similarity but refuses query syntax: brackets, a double quote, and AND/OR/NOT in
-# capitals each fail the whole request (400). MiniLM is uncased, so lowercasing changes no score.
+# capitals each fail the whole request (400). Lowercasing defuses the operators. Qwen3 is cased, so this
+# may shift a score slightly (not measured; MiniLM, the earlier embedder, was uncased).
 UNSEARCHABLE = re.compile(r'[()"]')
 
 

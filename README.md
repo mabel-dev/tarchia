@@ -53,9 +53,9 @@ Recall says nothing when:
 
 - the prompt is under 25 characters (`MIN_PROMPT`): "yes", "go on", "did you use tarchia?" are replies, not topics;
 - the prompt has no text, e.g. a screenshot alone;
-- no chunk scores 0.35 or more (`THRESHOLD`: on the eval cases every expected hit scored 0.37 or more, prompts about nothing in memory 0.22–0.26).
+- no chunk scores 0.45 or more (`THRESHOLD`: with Qwen3 on the 124 `opteryx_core` eval cases every expected top-5 hit scored 0.479 or more; 24 prompts about nothing in memory scored 0.22–0.52, 4 of them over the cutoff).
 
-Only the first 4,000 characters of a prompt are sent (`MAX_PROMPT`), and MiniLM reads only the first ~256 tokens (~1k characters of prose) of that.
+Only the first 4,000 characters of a prompt are sent (`MAX_PROMPT`).
 
 **Keep the index under ~10 KB.** Claude Code keeps a hook's context only up to ~10 KB; past it the model gets a 2 KB preview and the rest goes to a file it never reads, silently losing most of the index. `start` sends the whole index, so its size is the sum of its lines: keep each summary to a short hook (~70 characters) and leave dates, paths and numbers in the fact, where `show` has them. 64 entries at that length come to ~8.7 KB of hook output. Check with `echo '{}' | python -m tarchia start <scope> | wc -c`. `remember` and `import` refuse a `MEMORY` that takes `start` past 9,500 bytes, unless the write shrinks it (so a trim always lands); `populate` only warns.
 
@@ -63,7 +63,7 @@ A hook failure is reported, not hidden: without tarchia there is no memory.
 
 ## Why chunks
 
-MiniLM (`minilm-l6-v2:256`) embeds the first 256 WordPiece tokens of a text and drops the rest: text past ~1.1k characters of prose moves no score. One vector per fact (`current_facts.body_embedding`) therefore saw only the start of each fact, and 91% of `opteryx_core` facts are longer than that. Measured on `eval/` (84 questions, 2026-12-06), top-5 recall:
+Chunks were introduced for the earlier embedder, MiniLM (`minilm-l6-v2:256`), which embedded the first 256 WordPiece tokens of a text and drops the rest: text past ~1.1k characters of prose moved no score. One vector per fact (`current_facts.body_embedding`) therefore saw only the start of each fact, and 91% of `opteryx_core` facts are longer than that. Measured on `eval/` with MiniLM (84 questions, 2026-12-06), top-5 recall:
 
 | | one vector per fact | chunks |
 |---|---|---|
@@ -71,7 +71,7 @@ MiniLM (`minilm-l6-v2:256`) embeds the first 256 WordPiece tokens of a text and 
 | answer past character 1,500 | 0.30 | 0.79 |
 | all | 0.58 | 0.85 |
 
-Chunk sizes are estimated (`chunks.estimate` over-counts; the vocab is not vendored) and were checked against the live engine: the longest and densest chunks fit the window whole.
+Chunk sizes are estimated (`chunks.estimate` over-counts; the vocab is not vendored) and were checked against the live engine: the longest and densest chunks fit MiniLM's window whole. Recall now embeds with Qwen3 and still ranks chunks; the cutoffs above were measured that way (2026-12-18), and whole facts (`FACTS_THRESHOLD`, for stores not yet `chunked`) put every expected top-5 hit at 0.501 or more.
 
 **A new scope fills in steps.** A refresh that embeds ~10k new chunks in one statement has killed the worker (it lost its lease, 2026-12-06); ~1,000 per refresh worked (~2 min each). `chunked` loads `fact_chunks` as a growing prefix, 1,000 more each time, and waits for each upload's refresh to land before the next. Creating the view needs the scope's owner. Avoid `remember`/`forget` on the scope until it is full: a write reloads every chunk at once.
 
@@ -86,7 +86,7 @@ Similarity misses a fact that names the very file or function a prompt asks abou
 
 Those 40 prompts were written for the test: each names something only the expected fact mentions. On **real** prompts the gain does not show. 30 past opteryx-core prompts that name code, with every fact recall showed graded blind (2026-12-07): directly relevant facts 27 → 26, prompts whose first fact was directly relevant 9 → 8. Real prompts that name code are mostly mid-task instructions ("copy the new wasm into rugo.dev docs/wasm") whose names rarely point at a fact that answers them. Kept because it costs nothing measurable and helps a targeted question.
 
-The same check over 100 real prompts from the five smaller stores kept recall's cutoff at 0.35: 0.30 showed 74 more facts for 7 more relevant ones, and prompts shown only irrelevant facts went from 12 to 21. Across all 130 prompts about 1 in 5 facts shown was directly relevant; 16 prompts (12%) were shown only irrelevant facts, and 88 (68%) got no directly relevant fact. Most real prompts are mid-task replies no memory answers, so the next gain is in when recall runs, not how it ranks.
+The same check over 100 real prompts from the five smaller stores, with MiniLM, kept recall's cutoff at 0.35 (now 0.45 for Qwen3): 0.30 showed 74 more facts for 7 more relevant ones, and prompts shown only irrelevant facts went from 12 to 21. Across all 130 prompts about 1 in 5 facts shown was directly relevant; 16 prompts (12%) were shown only irrelevant facts, and 88 (68%) got no directly relevant fact. Most real prompts are mid-task replies no memory answers, so the next gain is in when recall runs, not how it ranks.
 
 ## Facts about the file being touched
 

@@ -1,8 +1,10 @@
 """Facts cut into pieces the embedder reads whole.
 
-MiniLM (all-MiniLM-L6-v2, `minilm-l6-v2:256`) embeds at most 256 WordPiece tokens and drops the
-rest, so one vector per fact saw only its first ~1k characters (measured 2026-12-06: text past
-~1.1k characters of prose moved no score). Each chunk is the fact's description followed by a
+Chunks were sized for MiniLM (all-MiniLM-L6-v2, `minilm-l6-v2:256`), the embedder before Qwen3: it
+embedded at most 256 WordPiece tokens and dropped the rest, so one vector per fact saw only its
+first ~1k characters (measured 2026-12-06: text past ~1.1k characters of prose moved no score).
+Recall now embeds with Qwen3 and still ranks these chunks; the cutoffs in tarchia/recall.py were
+measured that way (2026-12-18). Each chunk is the fact's description followed by a
 run of body paragraphs, kept under the window so every chunk is embedded whole; consecutive
 chunks overlap by a paragraph or so, so an answer that straddles a cut is whole in one of them.
 
@@ -15,7 +17,7 @@ real WordPiece tokenizer if the vocab is ever vendored.
 import math
 import re
 
-# The embedder's window, less [CLS]/[SEP] and a margin for estimation error.
+# MiniLM's window (chunks are still cut to it), less [CLS]/[SEP] and a margin for estimation error.
 WINDOW = 256
 BUDGET = 200
 OVERLAP = 40
